@@ -1,0 +1,6 @@
+# Build output and local machine setup. `scripts/configure.ps1` creates
+# .cargo/config.toml with this checkout's absolute sibling paths.
+/target/
+/.cargo/config.toml
+/.scratch/
+/.run.log

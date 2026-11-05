@@ -1,0 +1,25 @@
+[package]
+name = "anki-gpui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "anki_gpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "anki-gpui"
+path = "src/main.rs"
+
+[[bin]]
+name = "anki-gpui-probe"
+path = "src/bin/probe.rs"
+
+[dependencies]
+gpui = "0.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+prost = "0.13"
+anki_cxx = { path = "../anki-qt/backend" }
+anki_proto = { path = "../anki-desktop/rslib/proto" }
