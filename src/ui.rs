@@ -154,6 +154,14 @@ struct EditorLinkDraft {
     url: String,
 }
 
+/// 编译失败或 IR 缺面时的纯文本兜底；只求可读，不追求排版。
+#[derive(Debug, Clone)]
+struct CardFallback {
+    question: String,
+    answer: String,
+    reason: String,
+}
+
 #[derive(Clone)]
 struct BrowserEditHistoryEntry {
     value: String,
@@ -179,6 +187,133 @@ fn editor_chord_markup(prefix: u8, key: &str) -> Option<(&'static str, &'static 
         (2, "m") => Some(("[$$]", "[/$$]")),
         _ => None,
     }
+}
+
+/// HTML → 纯文本兜底：script/style 整块吞掉，`<br>` 与块级标签折行，`<li>` 出
+/// 项目符，其余标签剥壳，常用实体解码。只求"可读"。
+fn html_to_text(html: &str) -> String {
+    fn decode_entities(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(position) = rest.find('&') {
+            out.push_str(&rest[..position]);
+            let tail = &rest[position..];
+            let Some(semicolon) = tail.find(';').filter(|end| *end <= 10) else {
+                out.push('&');
+                rest = &rest[position + 1..];
+                continue;
+            };
+            let entity = &tail[1..semicolon];
+            let decoded = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{00a0}'),
+                _ => {
+                    if let Some(decimal) = entity.strip_prefix('#') {
+                        let code = if let Some(hex) = decimal.strip_prefix('x').or_else(|| decimal.strip_prefix('X')) {
+                            u32::from_str_radix(hex, 16).ok()
+                        } else {
+                            decimal.parse::<u32>().ok()
+                        };
+                        code.and_then(char::from_u32)
+                    } else {
+                        None
+                    }
+                }
+            };
+            match decoded {
+                Some(ch) => {
+                    out.push(ch);
+                    rest = &tail[semicolon + 1..];
+                }
+                None => {
+                    out.push('&');
+                    rest = &rest[position + 1..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    let lower = html.to_ascii_lowercase();
+    let bytes = html.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut index = 0usize;
+    while index < html.len() {
+        if bytes[index] == b'<' {
+            let Some(gt_rel) = lower[index..].find('>') else {
+                break; // 残缺标签：尾巴当纯文本收掉
+            };
+            let tag = &lower[index..index + gt_rel + 1];
+            let name = tag
+                .trim_start_matches("</")
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .trim();
+            let name = name.split([' ', '\t', '\n', '\r', '/']).next().unwrap_or("");
+            // script/style：整块吞到闭合标签的 '>' 之后（这一面的内容不进纯文本）
+            if (name == "script" || name == "style") && !tag.starts_with("</") {
+                let after_tag = index + gt_rel + 1;
+                let close = format!("</{}", name);
+                let Some(close_rel) = lower[after_tag..].find(&close) else {
+                    break; // 没闭合，整尾丢弃
+                };
+                let close_start = after_tag + close_rel;
+                let Some(close_gt) = lower[close_start..].find('>') else {
+                    break;
+                };
+                index = close_start + close_gt + 1;
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                continue;
+            }
+            match name {
+                "br" => out.push('\n'),
+                "li" if !tag.starts_with("</") => {
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str("• ");
+                }
+                "p" | "div" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol"
+                | "table" | "blockquote" | "pre" => {
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                }
+                _ => {}
+            }
+            index += gt_rel + 1;
+            continue;
+        }
+        // 文本段：直到下一个 '<'，做实体解码
+        let next_tag = lower[index..].find('<').map(|offset| index + offset).unwrap_or(html.len());
+        out.push_str(&decode_entities(&html[index..next_tag]));
+        index = next_tag;
+    }
+
+    // 折叠多余空行
+    let mut collapsed = String::with_capacity(out.len());
+    let mut blank_run = 0usize;
+    for line in out.lines() {
+        let trimmed_end = line.trim_end();
+        if trimmed_end.trim().is_empty() {
+            blank_run += 1;
+            if blank_run > 1 {
+                continue;
+            }
+        } else {
+            blank_run = 0;
+        }
+        collapsed.push_str(trimmed_end);
+        collapsed.push('\n');
+    }
+    collapsed.trim().to_string()
 }
 
 fn load_reviewer_settings(path: &Path) -> ReviewerSettings {
@@ -389,6 +524,11 @@ pub struct Reviewer {
     question_started: Option<Instant>,
     revealed_at: Option<Instant>,
     ir: Option<Arc<Document>>,
+    /// IR 编译器记录的、本帧渲染不了的效果名（card_ir `unsupported`）——
+    /// 主程序不许静默丢内容，必须在卡面上可见。
+    ir_unsupported: Vec<String>,
+    /// 编译失败时的纯文本兜底（剥离 HTML）；主程序不允许"卡打不开"。
+    card_fallback: Option<CardFallback>,
     loading: bool,
     error: Option<String>,
     reviewer_notice: Option<String>,
@@ -824,6 +964,8 @@ impl Reviewer {
             question_started: None,
             revealed_at: None,
             ir: None,
+            ir_unsupported: Vec::new(),
+            card_fallback: None,
             loading: true,
             error: None,
             reviewer_notice: None,
@@ -1313,6 +1455,8 @@ impl Reviewer {
     fn load_current(&mut self, cx: &mut Context<Self>) {
         let Some(card) = self.cards.get(self.index) else {
             self.ir = None;
+            self.ir_unsupported.clear();
+            self.card_fallback = None;
             self.loading = false;
             return;
         };
@@ -1331,6 +1475,8 @@ impl Reviewer {
         self.loading = true;
         self.error = None;
         self.ir = None;
+        self.ir_unsupported.clear();
+        self.card_fallback = None;
         self.rating_intervals.clear();
         self.showing_answer = false;
         self.waiting_for_audio = false;
@@ -1361,27 +1507,50 @@ impl Reviewer {
                 .background_executor()
                 .spawn(async move {
                     let rendered = backend.render_card(card_id)?;
-                    let path = compiler.ensure(card_id, &rendered, "card")?;
-                    let document = Document::from_path(&path)?;
-                    let mut targets = Vec::new();
-                    if let Some(question) = document.select(Side::Question, false, 800.0) {
-                        collect_type_targets(&question.frame.root, &mut targets);
+                    // 编译/解析失败不允许把整张卡判死：主程序的兜底是纯文本显示。
+                    let document = compiler
+                        .ensure(card_id, &rendered, "card")
+                        .and_then(|path| Document::from_path(&path));
+                    match document {
+                        Ok(document) => {
+                            let mut targets = Vec::new();
+                            if let Some(question) = document.select(Side::Question, false, 800.0) {
+                                collect_type_targets(&question.frame.root, &mut targets);
+                            }
+                            let typed = targets
+                                .first()
+                                .map(|target| backend.type_answer(&queued_card, target))
+                                .transpose()?;
+                            let marked = backend.note_is_marked(note_id)?;
+                            let intervals = backend.next_review_intervals(card_id).unwrap_or_default();
+                            Ok::<_, String>((Some(document), None, typed, marked, intervals))
+                        }
+                        Err(compile_error) => {
+                            let fallback = CardFallback {
+                                question: html_to_text(&rendered.question),
+                                answer: html_to_text(&rendered.answer),
+                                reason: compile_error,
+                            };
+                            let marked = backend.note_is_marked(note_id)?;
+                            let intervals = backend.next_review_intervals(card_id).unwrap_or_default();
+                            Ok((None, Some(fallback), None, marked, intervals))
+                        }
                     }
-                    let typed = targets
-                        .first()
-                        .map(|target| backend.type_answer(&queued_card, target))
-                        .transpose()?;
-                    let marked = backend.note_is_marked(note_id)?;
-                    let intervals = backend.next_review_intervals(card_id).unwrap_or_default();
-                    Ok::<_, String>((document, typed, marked, intervals))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok((document, type_answer, marked, intervals)) => {
-                        this.load_fonts(&document, cx);
-                        this.ir = Some(Arc::new(document));
+                    Ok((document, fallback, type_answer, marked, intervals)) => {
+                        this.ir_unsupported = document
+                            .as_ref()
+                            .map(|document| document.unsupported.clone())
+                            .unwrap_or_default();
+                        this.card_fallback = fallback;
+                        if let Some(document) = &document {
+                            this.load_fonts(document, cx);
+                        }
+                        this.ir = document.map(Arc::new);
                         this.type_answer = type_answer;
                         this.typed_answer.clear();
                         this.type_cursor = 0;
@@ -15572,6 +15741,44 @@ impl Reviewer {
                 )
             };
             message_panel(&message, palette, Some("刷新队列"), cx)
+        } else if let Some(fallback) = &self.card_fallback {
+            stage = stage.items_center();
+            let side_text = if self.showing_answer { &fallback.answer } else { &fallback.question };
+            div()
+                .id("card-fallback")
+                .w(px(760.))
+                .max_h(px(620.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(rgb(palette.tile))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.muted))
+                        .child(format!("卡片编译失败，已按纯文本显示（{}）。评分不受影响。", fallback.reason)),
+                )
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .rounded_md()
+                        .bg(rgb(palette.card))
+                        .text_size(px(13.))
+                        .text_color(rgb(palette.text))
+                        .child(if side_text.trim().is_empty() {
+                            "（这一面没有文本内容）".to_string()
+                        } else {
+                            side_text.clone()
+                        }),
+                )
+                .into_any_element()
         } else if let Some(document) = &self.ir {
             let side = if self.showing_answer {
                 Side::Answer
@@ -15630,14 +15837,42 @@ impl Reviewer {
                     // Rects are already absolute, so z-index is the only
                     // stacking input left; stable sort keeps DOM order ties.
                     nodes.sort_by_key(|(z, _)| *z);
-                    div()
+                    let scene = div()
                         .w(px(variant.frame.width))
                         .h(px(variant.frame.height))
                         .bg(background)
                         .overflow_hidden()
                         .shadow_lg()
-                        .children(nodes.into_iter().map(|(_, element)| element))
-                        .into_any_element()
+                        .children(nodes.into_iter().map(|(_, element)| element));
+                    // IR 记录了本卡用到的、渲染器不支持的效果——静默丢内容
+                    // 不行，卡面上必须可见。
+                    if self.ir_unsupported.is_empty() {
+                        scene.into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .max_w(px(760.))
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(palette.tile))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.muted))
+                                    .child(format!(
+                                        "此卡使用了暂不支持的效果（{}）；以上按现有能力渲染，可能缺一部分内容。",
+                                        self.ir_unsupported.join("、")
+                                    )),
+                            )
+                            .child(scene)
+                            .into_any_element()
+                    }
                 }
                 None => message_panel("Card IR 缺少这个面的变体。", palette, None, cx),
             }
@@ -17896,4 +18131,39 @@ fn percent_decode(text: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::html_to_text;
+
+    #[test]
+    fn html_to_text_strips_scripts_and_tags() {
+        let input = "<style>.a{color:red}</style><p>Hello <b>world</b></p>\
+                     <script>alert('gone');</script><br>second<script src='x.js'></script>";
+        let text = html_to_text(input);
+        assert!(text.trim_start().starts_with("Hello world"), "text = {text:?}");
+        assert!(text.contains("second"), "text = {text:?}");
+        assert!(!text.contains("alert"), "script body must go: {text:?}");
+        assert!(!text.contains("color:red"), "style body must go: {text:?}");
+    }
+
+    #[test]
+    fn html_to_text_lists_and_entities() {
+        let input = "<ul><li>一 &amp; 二</li><li>三</li></ul><p>&lt;标记&gt;&nbsp;尾</p>";
+        let text = html_to_text(input);
+        assert!(text.contains("• 一 & 二"), "text = {text:?}");
+        assert!(text.contains("• 三"), "text = {text:?}");
+        assert!(text.contains("<标记>"), "text = {text:?}");
+        assert!(text.contains("\u{00a0}尾"), "nbsp decodes: {text:?}");
+    }
+
+    #[test]
+    fn html_to_text_numeric_entities_and_collapsing() {
+        let input = "<div>A<br><br><br>B&#65;</div><div><div></div></div>";
+        let text = html_to_text(input);
+        assert!(text.starts_with("A"), "text = {text:?}");
+        assert!(text.contains("BA"), "text = {text:?}");
+        assert!(text.matches('\n').count() <= 3, "blank runs collapse: {text:?}");
+    }
 }
