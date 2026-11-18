@@ -214,6 +214,21 @@ Aligned with the C++/Qt6 client (`anki-qt/`, see `docs/anki-gpui/TASKS.md` §与
 - **Yearly review heatmap** in deck statistics: GitHub-style grid, weekday-first rows, month
   labels, sqrt blue scale, year switching, full-history data independent of the stats range.
 
+## Primary-client hardening (2026-11-19)
+
+This client is now the main Anki Plus desktop app; the Qt client is being retired. Hardening
+applied for that role:
+
+- **Card-face degradation**: the IR compiler's `unsupported` list surfaces as a visible strip on
+  the card (there is no WebView fallback to hide behind), and a compile/parse failure degrades to
+  a readable plain-text panel (`html_to_text`) instead of blocking the review queue.
+- **Reviewer bottom bar** carries the current card's 间隔/难易度/复习/遗忘 row (qt B13 parity).
+- **Single-instance lock**: a second launch shows a message box and exits.
+- **Build entry points**: `justfile` (build/run/probe/test/verify/release/package) per the
+  workspace convention, plus `scripts/package.ps1` producing `out/dist/anki-gpui/` with a
+  source-mtime freshness check (a stale exe refuses to package).
+- `--review <deckId>` CLI alias (same entry as anki-qt, alias of `--deck`).
+
 ## Known limits
 
 - GPUI draws SVG as a monochrome sprite: the tint comes from the file's first `fill="#…"`.

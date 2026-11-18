@@ -72,7 +72,8 @@ fn main() {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--deck" => {
+            "--deck" | "--review" => {
+                // --review 是 anki-qt 的入口别名（`--review <deckId>`），肌肉记忆兼容
                 i += 1;
                 deck_id = args.get(i).and_then(|value| value.parse().ok());
             }
