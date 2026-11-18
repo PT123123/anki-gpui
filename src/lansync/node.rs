@@ -724,15 +724,11 @@ fn format_secs_hhmmss(secs: i64) -> String {
     format_hhmmss(secs)
 }
 
-/// 供状态面板复用的 HH:MM:SS 展示格式。
+/// 供状态面板复用的 HH:MM:SS 展示格式（本地时区，对齐 anki-qt 的日志列）。
 pub fn format_hhmmss(secs: i64) -> String {
-    let secs_of_day = secs.rem_euclid(86400);
-    format!(
-        "{:02}:{:02}:{:02}",
-        secs_of_day / 3600,
-        (secs_of_day % 3600) / 60,
-        secs_of_day % 60
-    )
+    chrono::DateTime::from_timestamp(secs, 0)
+        .map(|time| time.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+        .unwrap_or_default()
 }
 
 // ---------------- worker ----------------

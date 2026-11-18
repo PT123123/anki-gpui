@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::hash::{Hash, Hasher};
 
+use chrono::Datelike as _;
+
 use anki_proto::scheduler::queued_cards::QueuedCard;
 use gpui::prelude::*;
 use gpui::{
@@ -293,6 +295,8 @@ pub struct Reviewer {
     stats_overview: Option<StatsOverview>,
     stats_days: u32,
     stats_show_time: bool,
+    stats_heatmap_year: i32,
+    stats_heatmap: Option<Vec<(i32, u32)>>,
     show_preferences: bool,
     native_preferences: Option<anki_proto::config::Preferences>,
     preferences_loading: bool,
@@ -725,6 +729,8 @@ impl Reviewer {
             stats_overview: None,
             stats_days: 30,
             stats_show_time: false,
+            stats_heatmap_year: chrono::Local::now().year(),
+            stats_heatmap: None,
             show_preferences: false,
             native_preferences: None,
             preferences_loading: false,
@@ -13041,11 +13047,22 @@ impl Reviewer {
         self.new_deck_busy = true;
         self.deck_overview_error = None;
         self.stats_overview = None;
-        let backend = self.backend.clone();
+        self.stats_heatmap = None;
         let days = self.stats_days;
         let query = self.deck_id.and_then(|id| self.deck_names.get(&id)).map(|name| format!("deck:\"{name}\"")).unwrap_or_default();
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { backend.collection_stats(&query, days) }).await;
+            let inputs = this.update(cx, |this, _| (query, days, this.backend.clone()));
+            let (result, heatmap) = match inputs {
+                Ok((query, days, backend)) => {
+                    let heatmap_query = query.clone();
+                    cx.background_executor().spawn(async move {
+                        let result = backend.collection_stats(&query, days);
+                        let heatmap = backend.review_counts_all(&heatmap_query);
+                        (result, heatmap)
+                    }).await
+                }
+                Err(_) => return,
+            };
             this.update(cx, |this, cx| {
                 this.new_deck_busy = false;
                 match result {
@@ -13056,6 +13073,7 @@ impl Reviewer {
                     }
                     Err(error) => this.deck_overview_error = Some(error),
                 }
+                this.stats_heatmap = heatmap.ok();
                 cx.notify();
             }).ok();
         }).detach();
@@ -13065,6 +13083,12 @@ impl Reviewer {
         if self.stats_days == days { return; }
         self.stats_days = days;
         self.load_collection_stats(cx);
+    }
+
+    fn shift_heatmap_year(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let current = chrono::Local::now().year();
+        self.stats_heatmap_year = (self.stats_heatmap_year + delta).clamp(2006, current);
+        cx.notify();
     }
 
     fn open_deck_options(&mut self, cx: &mut Context<Self>) {
@@ -14349,7 +14373,102 @@ impl Reviewer {
         let mut true_retention_chart = div().flex().flex_col().gap_1();
         let mut hourly_reviews_chart = div().flex().flex_col().gap_1();
         let mut interval_chart = div().flex().flex_col().gap_1();
+        let mut heatmap_chart = div().flex().flex_col().gap_1();
         if let Some(stats) = &self.stats_overview {
+            // ---- GitHub 式逐年复习热力图（B12 对齐：sqrt 蓝阶，按年切换）----
+            heatmap_chart = heatmap_chart.child(
+                div().flex().items_center().gap_2().text_size(px(11.)).text_color(rgb(palette.muted))
+                    .child("复习热力图")
+                    .child(div().flex().items_center().gap_1()
+                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                            .text_color(rgb(palette.text)).id("heatmap-year-prev")
+                            .on_click(cx.listener(|this, _, _, cx| this.shift_heatmap_year(-1, cx)))
+                            .child("‹"))
+                        .child(div().text_color(rgb(palette.text)).child(self.stats_heatmap_year.to_string()))
+                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                            .text_color(rgb(palette.text)).id("heatmap-year-next")
+                            .on_click(cx.listener(|this, _, _, cx| this.shift_heatmap_year(1, cx)))
+                            .child("›"))));
+            if let Some(review_counts) = &self.stats_heatmap {
+                use chrono::{Datelike, NaiveDate};
+                let today_local = chrono::Local::now().date_naive();
+                let epoch = |date: NaiveDate| date.signed_duration_since(NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days();
+                let today_epoch_day = epoch(today_local);
+                let counts: std::collections::HashMap<i32, u32> = review_counts.iter().copied().collect();
+                let max_count = review_counts.iter().map(|(_, count)| *count).max().unwrap_or(1).max(1) as f32;
+                let year = self.stats_heatmap_year;
+                let first = NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
+                let last = NaiveDate::from_ymd_opt(year, 12, 31).unwrap();
+                let first_epoch = epoch(first);
+                let last_epoch = epoch(last);
+                let today_epoch_i = today_epoch_day as i64;
+                // 周一为第一行（epoch day 1970-01-01 是周四 → +3 对齐）
+                let lead = ((first_epoch + 3).rem_euclid(7)) as usize;
+                let month_labels = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
+                let color_for = |count: u32| -> u32 {
+                    // sqrt 蓝阶（对齐 anki-qt B12 的年度热力图）
+                    let ratio = (count as f32 / max_count).sqrt();
+                    let bucket = (ratio * 5.0).min(4.999) as usize;
+                    [0x0c7bb3_u32, 0x3182bd, 0x6baed6, 0x9ecae1, 0xc6dbef][bucket]
+                };
+                let mut column_index = 0usize;
+                let mut previous_month = 0u32;
+                let mut grid = div().flex().gap_y(px(2.));
+                let mut column_start = first_epoch - lead as i64;
+                while column_start <= last_epoch {
+                    // 每列 = 一周：顶部月份标签 + 7 个格子
+                    let mut column = div().flex().flex_col().gap_y(px(2.)).w(px(11.))
+                        .child(div().h(px(12.)).text_size(px(8.)).text_color(rgb(palette.muted)).overflow_hidden());
+                    if column_index == 0 {
+                        previous_month = 0;
+                    }
+                    let cell_epoch = column_start + 7;
+                    let cell_month = NaiveDate::from_epoch_days(cell_epoch as i32)
+                        .map(|date| date.month())
+                        .unwrap_or(1);
+                    if cell_month != previous_month && cell_epoch <= last_epoch {
+                        column = column.child(div().child(month_labels[(cell_month - 1) as usize]));
+                        previous_month = cell_month;
+                    }
+                    for row in 0..7usize {
+                        let day_epoch = column_start + row as i64;
+                        if day_epoch < first_epoch || day_epoch > last_epoch || day_epoch > today_epoch_i {
+                            column = column.child(div().h(px(11.)).w(px(11.)).rounded_xs().bg(rgb(palette.surface)));
+                            continue;
+                        }
+                        let relative = (today_epoch_i - day_epoch) as i32;
+                        let count = counts.get(&relative).copied().unwrap_or(0);
+                        let cell = if count == 0 {
+                            div().h(px(11.)).w(px(11.)).rounded_xs().bg(rgb(palette.tile))
+                        } else {
+                            div().h(px(11.)).w(px(11.)).rounded_xs().bg(rgb(color_for(count)))
+                        };
+                        column = column.child(cell);
+                    }
+                    grid = grid.child(column);
+                    column_index += 1;
+                    column_start += 7;
+                }
+                heatmap_chart = heatmap_chart
+                    .child(div().flex().items_start().gap_2()
+                        .child(div().flex().flex_col().gap_y(px(2.)).pt(px(14.)).text_size(px(8.)).text_color(rgb(palette.muted))
+                            .children(["一", "二", "三", "四", "五", "六", "日"].map(|label| div().h(px(11.)).child(label))))
+                        .child(div().overflow_hidden().child(grid)));
+                heatmap_chart = heatmap_chart.child(
+                    div().flex().items_center().gap_1().text_size(px(9.)).text_color(rgb(palette.muted))
+                        .child("少")
+                        .children([0u32, 1, 3, 8, 20].into_iter().map(|count| {
+                            if count == 0 {
+                                div().h(px(9.)).w(px(9.)).rounded_xs().bg(rgb(palette.tile)).into_any_element()
+                            } else {
+                                div().h(px(9.)).w(px(9.)).rounded_xs().bg(rgb(color_for(count))).into_any_element()
+                            }
+                        }))
+                        .child("多"));
+            } else {
+                heatmap_chart = heatmap_chart.child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("载入中…"));
+            }
+
             review_history_chart = review_history_chart
                 .child(div().flex().items_center().gap_2().text_size(px(10.))
                     .child(div().text_color(rgb(palette.muted)).child(format!("最近 {} 天{}", if self.stats_days == 0 { "全部".to_string() } else { self.stats_days.to_string() }, if self.stats_show_time { "复习用时" } else { "复习量" })))
@@ -15400,6 +15519,7 @@ impl Reviewer {
                                     .child(if self.new_deck_busy { "清理中…" } else { "确认永久删除" }))).into_any_element()
                     } else { div().into_any_element() })
                     .child(csv_mapping_controls)
+                    .child(heatmap_chart)
                     .child(review_history_chart)
                     .child(answer_button_chart)
                     .child(true_retention_chart)

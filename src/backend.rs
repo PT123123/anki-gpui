@@ -1934,6 +1934,19 @@ impl Backend {
         }))
     }
 
+    /// 热力图专用：全历史的逐日复习量（相对调度日键，0=今天、负=过去）。
+    /// 与 range 无关，独立取一次（days=0）。
+    pub fn review_counts_all(&self, search: &str) -> Result<Vec<(i32, u32)>, String> {
+        let bytes = self.run(43, 2, &anki_proto::stats::GraphsRequest { search: search.to_string(), days: 0 })?;
+        let graphs = anki_proto::stats::GraphsResponse::decode(bytes.as_slice()).map_err(|e| e.to_string())?;
+        let reviews = graphs.reviews.unwrap_or_default();
+        let mut counts = reviews.count.into_iter().map(|(day, per_kind)| {
+            (day as i32, per_kind.learn + per_kind.relearn + per_kind.young + per_kind.mature + per_kind.filtered)
+        }).collect::<Vec<_>>();
+        counts.sort_by_key(|(day, _)| *day);
+        Ok(counts)
+    }
+
     pub fn collection_stats(&self, search: &str, days: u32) -> Result<StatsOverview, String> {
         let bytes = self.run(43, 2, &anki_proto::stats::GraphsRequest { search: search.to_string(), days })?;
         let graphs = anki_proto::stats::GraphsResponse::decode(bytes.as_slice()).map_err(|e| e.to_string())?;
