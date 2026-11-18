@@ -18,6 +18,7 @@ path = "src/bin/probe.rs"
 
 [dependencies]
 gpui = "0.2.2"
+base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 rfd = "0.15"
 rodio = { version = "0.20", default-features = false, features = ["symphonia-all", "symphonia-aiff"] }

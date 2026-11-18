@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::hash::{Hash, Hasher};
@@ -109,6 +109,12 @@ struct ReviewerSettings {
     browser_search_history: Vec<String>,
     #[serde(default)]
     image_occlusion_custom_colors: Vec<String>,
+    #[serde(default = "default_ankiconnect_enabled")]
+    ankiconnect_enabled: bool,
+    #[serde(default = "default_ankiconnect_port")]
+    ankiconnect_port: u16,
+    #[serde(default = "default_lansync_enabled")]
+    lansync_enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +161,9 @@ struct BrowserEditHistoryEntry {
 
 fn default_auto_play_audio() -> bool { true }
 fn default_spacebar_rates_card() -> bool { true }
+fn default_ankiconnect_enabled() -> bool { true }
+fn default_ankiconnect_port() -> u16 { 8765 }
+fn default_lansync_enabled() -> bool { true }
 fn default_browser_note_columns() -> Vec<String> { vec!["noteFld".into(), "note".into(), "template".into(), "noteTags".into()] }
 fn default_browser_card_columns() -> Vec<String> { vec!["noteFld".into(), "template".into(), "deck".into(), "cardDue".into(), "cardIvl".into(), "cardLapses".into()] }
 
@@ -183,6 +192,9 @@ fn load_reviewer_settings(path: &Path) -> ReviewerSettings {
             browser_card_columns: default_browser_card_columns(),
             browser_search_history: Vec::new(),
             image_occlusion_custom_colors: Vec::new(),
+            ankiconnect_enabled: default_ankiconnect_enabled(),
+            ankiconnect_port: default_ankiconnect_port(),
+            lansync_enabled: default_lansync_enabled(),
         })
 }
 
@@ -342,6 +354,12 @@ pub struct Reviewer {
     pending_full_sync: Option<(anki_proto::sync::SyncAuth, bool, bool, i32)>,
     sync_active: bool,
     sync_progress: Option<String>,
+    sync_auth: Arc<Mutex<Option<anki_proto::sync::SyncAuth>>>,
+    ankiconnect_enabled: bool,
+    ankiconnect: Option<Arc<crate::ankiconnect::AnkiConnectServer>>,
+    ankiconnect_error: Option<String>,
+    ankiconnect_port_editing: bool,
+    ankiconnect_port_input: String,
     pending_csv_import: Option<(PathBuf, anki_proto::import_export::CsvMetadata)>,
     deck_id: Option<i64>,
     cards: Vec<QueuedCard>,
@@ -764,6 +782,12 @@ impl Reviewer {
             pending_full_sync: None,
             sync_active: false,
             sync_progress: None,
+            sync_auth: Arc::new(Mutex::new(None)),
+            ankiconnect_enabled: false,
+            ankiconnect: None,
+            ankiconnect_error: None,
+            ankiconnect_port_editing: false,
+            ankiconnect_port_input: String::new(),
             pending_csv_import: None,
             deck_id,
             cards: Vec::new(),
@@ -1076,9 +1100,32 @@ impl Reviewer {
                 cx.notify();
             }).ok();
         }).detach();
+        this.ankiconnect_enabled = settings.ankiconnect_enabled;
+        this.start_ankiconnect(settings.ankiconnect_enabled, settings.ankiconnect_port);
         this.reload(cx);
         this.start_ticker(cx);
         this
+    }
+
+    /// Start or stop the local AnkiConnect HTTP server from the saved
+    /// settings. Errors are surfaced in the preferences panel, not fatal.
+    fn start_ankiconnect(&mut self, enabled: bool, port: u16) {
+        if let Some(server) = &self.ankiconnect {
+            server.stop();
+            self.ankiconnect = None;
+        }
+        self.ankiconnect_error = None;
+        if !enabled {
+            return;
+        }
+        match crate::ankiconnect::AnkiConnectServer::start(
+            self.backend.clone(),
+            port,
+            self.sync_auth.clone(),
+        ) {
+            Ok(server) => self.ankiconnect = Some(server),
+            Err(error) => self.ankiconnect_error = Some(error),
+        }
     }
 
     fn start_ticker(&mut self, cx: &mut Context<Self>) {
@@ -11306,6 +11353,39 @@ impl Reviewer {
         cx.notify();
     }
 
+    fn toggle_ankiconnect(&mut self, cx: &mut Context<Self>) {
+        self.ankiconnect_enabled = !self.ankiconnect_enabled;
+        let port = self.ankiconnect.as_ref().map(|server| server.port()).unwrap_or_else(default_ankiconnect_port);
+        self.start_ankiconnect(self.ankiconnect_enabled, port);
+        self.save_reviewer_settings();
+        cx.notify();
+    }
+
+    fn begin_ankiconnect_port_edit(&mut self, cx: &mut Context<Self>) {
+        self.ankiconnect_port_input = self
+            .ankiconnect
+            .as_ref()
+            .map(|server| server.port().to_string())
+            .unwrap_or_else(|| default_ankiconnect_port().to_string());
+        self.ankiconnect_port_editing = true;
+        cx.notify();
+    }
+
+    fn save_ankiconnect_port(&mut self, cx: &mut Context<Self>) {
+        self.ankiconnect_port_editing = false;
+        let port: u16 = match self.ankiconnect_port_input.trim().parse() {
+            Ok(port @ 1024..=65535) => port,
+            _ => {
+                self.ankiconnect_error = Some("AnkiConnect 端口必须在 1024–65535 之间。".into());
+                cx.notify();
+                return;
+            }
+        };
+        self.start_ankiconnect(self.ankiconnect_enabled, port);
+        self.save_reviewer_settings();
+        cx.notify();
+    }
+
     fn save_reviewer_settings(&mut self) {
         let settings = ReviewerSettings {
             auto_play_audio: self.auto_play_audio,
@@ -11316,6 +11396,13 @@ impl Reviewer {
             browser_card_columns: self.browser_card_columns.clone(),
             browser_search_history: self.browser_search_history.clone(),
             image_occlusion_custom_colors: self.image_occlusion_custom_colors.clone(),
+            ankiconnect_enabled: self.ankiconnect_enabled,
+            ankiconnect_port: self
+                .ankiconnect
+                .as_ref()
+                .map(|server| server.port())
+                .unwrap_or_else(default_ankiconnect_port),
+            lansync_enabled: default_lansync_enabled(),
         };
         match serde_json::to_vec_pretty(&settings)
             .map_err(|error| error.to_string())
@@ -13522,6 +13609,10 @@ impl Reviewer {
                 this.sync_progress = None;
                 match result {
                     Ok((auth, response, names, overview, undo)) => {
+                        // remember the session for AnkiConnect's `sync` action
+                        if let Ok(mut guard) = this.sync_auth.lock() {
+                            *guard = Some(auth.clone());
+                        }
                         this.deck_names = names.into_iter().collect();
                         this.deck_overview = overview;
                         this.undo_status = Some(undo);
@@ -13736,10 +13827,52 @@ impl Reviewer {
             rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child(notice.clone()));
         }
 
+        rows = rows.child(div().mt_2().font_weight(FontWeight(600.)).child("本地接口"));
+        rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
+            .child(match &self.ankiconnect {
+                Some(server) => format!("AnkiConnect 本地 API（127.0.0.1:{}）", server.port()),
+                None => "AnkiConnect 本地 API".to_string(),
+            })
+            .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                .id("toggle-ankiconnect")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_ankiconnect(cx)))
+                .child(if self.ankiconnect_enabled { "☑ 开启" } else { "☐ 关闭" })));
+        let ankiconnect_port = self
+            .ankiconnect
+            .as_ref()
+            .map(|server| server.port().to_string())
+            .unwrap_or_else(|| default_ankiconnect_port().to_string());
+        if self.ankiconnect_port_editing {
+            rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
+                .child("AnkiConnect 端口")
+                .child(div().flex().items_center().gap_2()
+                    .child(div().w(px(90.)).px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.accent))
+                        .cursor_text().id("ankiconnect-port-input")
+                        .on_click(cx.listener(|_, _, _, cx| cx.notify()))
+                        .child(if self.ankiconnect_port_input.is_empty() { "1024–65535".to_string() } else { self.ankiconnect_port_input.clone() }))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile)).text_color(rgb(palette.accent))
+                        .id("ankiconnect-port-save")
+                        .on_click(cx.listener(|this, _, _, cx| this.save_ankiconnect_port(cx)))
+                        .child("保存"))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile)).text_color(rgb(palette.muted))
+                        .id("ankiconnect-port-cancel")
+                        .on_click(cx.listener(|this, _, _, cx| { this.ankiconnect_port_editing = false; cx.notify(); }))
+                        .child("取消"))));
+        } else {
+            rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
+                .child("AnkiConnect 端口")
+                .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                    .id("ankiconnect-port-edit")
+                    .on_click(cx.listener(|this, _, _, cx| this.begin_ankiconnect_port_edit(cx)))
+                    .child(ankiconnect_port)));
+        }
+        if let Some(error) = &self.ankiconnect_error {
+            rows = rows.child(div().text_size(px(10.)).text_color(rgb(0xd1242f)).child(error.clone()));
+        }
+
         rows = rows.child(div().mt_2().font_weight(FontWeight(600.)).child("键盘快捷键"));
         rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.muted))
-            .child("点击快捷键后按下新的组合键；配置保存在本应用设置中并立即生效。"));
-        rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
+            .child("点击快捷键后按下新的组合键；配置保存在本应用设置中并立即生效。"));        rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
             .child("答案面按空格键评分（默认 Good）")
             .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
                 .id("toggle-spacebar-rates-card")
