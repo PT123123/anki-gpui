@@ -190,6 +190,30 @@ During review, `Ctrl/Cmd+1`–`7` sets a card flag; pressing the shortcut for th
 - GPUI reviewer shortcuts for showing/submitting an answer, revealing all clozes, Again/Hard/Good/Easy, undo, and redo can be reassigned from Preferences. Duplicate assignments are rejected, changes take effect immediately, and bindings persist in `anki-gpui-settings.json` beside the collection; invalid stored bindings fall back to Space.
 - Theme follows the window appearance; picks `light@…` / `dark@…` variants.
 
+## Qt parity additions (2026-11-19)
+
+Aligned with the C++/Qt6 client (`anki-qt/`, see `docs/anki-gpui/TASKS.md` §与 anki-qt 对齐):
+
+- **AnkiConnect local API** (`src/ankiconnect.rs`): the same 24-action subset as anki-qt's B15 on
+  `127.0.0.1:8765`, protocol v6 envelope, CORS/OPTIONS/welcome page, `Connection: close`, serial
+  request handling. Toggle + port live in Preferences → 本地接口 (persisted in
+  `anki-gpui-settings.json`). One deliberate deviation: `sync` starts a background collection sync
+  when an AnkiWeb session exists instead of refusing. `tests/ankiconnect.rs` mirrors the C++ gate's
+  seven slots, including the addNote tags-after-add pitfall and the SchedBuried(-2) pin.
+- **LAN sync v2 full stack** (`src/lansync/`): byte-level interop with anki-desktop (Python),
+  Android and anki-qt — `tests/lansync_vectors.rs` re-derives `docs/lan-sync/vectors.json` exactly
+  (19 tests). UDP broadcast discovery (46000, dual magic, source-address arbitration), HTTP surface
+  (5600..5610 fallback, envelope-authenticated routes, 1 GiB import spool), `LanSyncNode` with
+  zero-config autopair (device_id-lexicographic initiator, 5 s scan, 60 s cooldown), B22
+  event-driven rounds (5 s write debounce, 15 s min interval, 10 min pull safety net), media
+  heuristic, status panel (deck-picker button, device list, log tail, unpair). Gates:
+  `tests/lansync_discovery.rs`, `tests/lansync_transport.rs` (two real nodes, autopair ≤ 20 s with
+  identical security codes), `tests/lansync_round.rs` (note propagates both ways within 120 s,
+  ~5 s in practice), and `tests/lansync_interop_qt.rs` (`#[ignore]`) which pairs and rounds against
+  the real C++ node via `anki-qt/out/build/lansync-probe.exe`.
+- **Yearly review heatmap** in deck statistics: GitHub-style grid, weekday-first rows, month
+  labels, sqrt blue scale, year switching, full-history data independent of the stats range.
+
 ## Known limits
 
 - GPUI draws SVG as a monochrome sprite: the tint comes from the file's first `fill="#…"`.
@@ -216,6 +240,18 @@ During review, `Ctrl/Cmd+1`–`7` sets a card flag; pressing the shortcut for th
   on top; answer side reveals the image and the complete footer text.
 - Answer loop on a **copy** of the collection: rating "good" moved the queue from
   `new=20` to `new=19, learning=1`, and the next card loaded.
+
+## Verification (2026-11-19)
+
+- `cargo test`: 37 tests green across lansync_vectors (19, byte-exact against vectors.json),
+  lansync_pairing (6), ankiconnect (7-slot gate), lansync_discovery (4), lansync_transport (4,
+  two real nodes), lansync_round (1, end-to-end apkg convergence ~5 s).
+- `cargo test --test lansync_interop_qt -- --ignored` against
+  `anki-qt/out/build/lansync-probe.exe` + `anki_cxx.dll`: autopair handshake converged with the
+  C++ node (both sides' independent HKDF/GCM implementations agree on the shared secret) and a
+  probe note pushed through `/apkg/import` into the C++ node's real rslib import.
+- Real-app smoke: boots with AnkiConnect serving `{"result":6}` on 8765 and the LAN sync node
+  started (or a friendly panel error when UDP 46000 is squatted by another process).
 
 ## License
 
