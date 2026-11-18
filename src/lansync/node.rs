@@ -332,9 +332,20 @@ impl LanSyncNode {
     }
 
     /// 测试注入口：直接喂一条发现事件，绕过 UDP（与 anki-qt transport 门的
-    /// feedDiscovery 同一接缝）。
+    /// feedDiscovery 同一接缝）。`added_via` 走互信表的来历字段（"manual" =
+    /// 操作者指定的对端，自动配对时无条件发起）。
     pub fn feed_discovery(&self, peer: Map<String, Value>, source_ip: &str, protocol: i64) {
-        self.inner.peer_discovered(peer, source_ip.to_string(), protocol);
+        self.feed_discovery_with_via(peer, source_ip, protocol, "");
+    }
+
+    pub fn feed_discovery_with_via(
+        &self,
+        peer: Map<String, Value>,
+        source_ip: &str,
+        protocol: i64,
+        added_via: &str,
+    ) {
+        self.inner.peer_discovered_with_via(peer, source_ip.to_string(), protocol, added_via);
     }
 }
 
@@ -349,6 +360,10 @@ impl Drop for LanSyncNode {
 
 impl NodeInner {
     fn peer_discovered(&self, peer: Map<String, Value>, source_ip: String, protocol: i64) {
+        self.peer_discovered_with_via(peer, source_ip, protocol, "");
+    }
+
+    fn peer_discovered_with_via(&self, peer: Map<String, Value>, source_ip: String, protocol: i64, added_via: &str) {
         let id = peer
             .get("device_id")
             .and_then(Value::as_str)
@@ -364,6 +379,7 @@ impl NodeInner {
             protocol: protocol as i64,
             endpoints: vec![format!("{}:{}", source_ip, peer.get("port").and_then(Value::as_i64).unwrap_or(0))],
             last_seen: now_secs(),
+            added_via: added_via.to_string(),
             ..Device::default()
         };
         let paired = {
