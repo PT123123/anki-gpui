@@ -3,7 +3,11 @@
 //! 协议核心由 tests/lansync_vectors.rs 拿 vectors.json 逐字节对账；
 //! 网络层与节点调度对齐 anki-qt B20/B21/B22 的事件驱动语义。
 
+pub mod client;
 pub mod crypto;
+pub mod discovery;
+pub mod node;
 pub mod pairing;
 pub mod paircodes;
+pub mod server;
 pub mod store;

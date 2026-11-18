@@ -1619,8 +1619,17 @@ impl Backend {
     }
 
     pub fn import_package(&self, path: &Path) -> Result<(), String> {
-        let bytes = self.run(api::SVC_IMPORT_EXPORT, api::IMPORT_EXPORT_PRESETS, &anki_proto::generic::Empty {})?;
-        let options = anki_proto::import_export::ImportAnkiPackageOptions::decode(bytes.as_slice())
+        let presets = self.import_apkg_presets()?;
+        self.import_apkg(path, &presets)
+    }
+
+    /// 39/3 的原始应答字节；调用方可缓存后原样传回 [`Self::import_apkg`]。
+    pub fn import_apkg_presets(&self) -> Result<Vec<u8>, String> {
+        self.run(api::SVC_IMPORT_EXPORT, api::IMPORT_EXPORT_PRESETS, &anki_proto::generic::Empty {})
+    }
+
+    pub fn import_apkg(&self, path: &Path, presets: &[u8]) -> Result<(), String> {
+        let options = anki_proto::import_export::ImportAnkiPackageOptions::decode(presets)
             .map_err(|e| e.to_string())?;
         self.run(api::SVC_IMPORT_EXPORT, api::IMPORT_EXPORT_IMPORT_APKG, &anki_proto::import_export::ImportAnkiPackageRequest {
             package_path: path.to_string_lossy().into_owned(),
@@ -1650,6 +1659,25 @@ impl Backend {
                 legacy: false,
             }),
             limit: Some(anki_proto::import_export::ExportLimit { limit: Some(limit) }),
+        })?;
+        Ok(())
+    }
+
+    /// LAN sync 推送腿的整库导出：排程 + 牌组配置，媒体按 B22 启发式决定。
+    pub fn export_apkg_opt(&self, path: &Path, with_media: bool) -> Result<(), String> {
+        self.run(api::SVC_IMPORT_EXPORT, api::IMPORT_EXPORT_EXPORT_APKG, &anki_proto::import_export::ExportAnkiPackageRequest {
+            out_path: path.to_string_lossy().into_owned(),
+            options: Some(anki_proto::import_export::ExportAnkiPackageOptions {
+                with_scheduling: true,
+                with_deck_configs: true,
+                with_media,
+                legacy: false,
+            }),
+            limit: Some(anki_proto::import_export::ExportLimit {
+                limit: Some(anki_proto::import_export::export_limit::Limit::WholeCollection(
+                    anki_proto::generic::Empty {},
+                )),
+            }),
         })?;
         Ok(())
     }

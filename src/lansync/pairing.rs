@@ -158,7 +158,7 @@ pub struct PairBegin {
 
 /// `/pair/begin`：签发一个码 + 32B 贡献值（贡献值只留在码本里，不落日志）。
 pub fn begin(
-    codes: &mut PairCodeBook,
+    codes: &PairCodeBook,
     now: i64,
 ) -> Result<PairBegin, String> {
     let code = PairCodeBook::generate_code();
@@ -185,7 +185,7 @@ pub struct PairCommitResult {
 /// 桌面 handle_pair_commit 一致。
 pub fn handle_commit(
     own_info: &PeerInfo,
-    codes: &mut PairCodeBook,
+    codes: &PairCodeBook,
     trust: &TrustStore,
     request: &Map<String, Value>,
     now: i64,
