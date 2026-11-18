@@ -13,6 +13,7 @@ use chrono::Datelike as _;
 use anki_proto::scheduler::queued_cards::QueuedCard;
 use gpui::prelude::*;
 use gpui::{
+    Animation, AnimationExt as _, ease_out_quint,
     div, img, px, relative, rgb, rgba, svg, AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, FocusHandle, FontWeight,
     Entity, Hsla, InputHandler, KeyDownEvent, KeyUpEvent, ObjectFit, Pixels, Point, Rgba, SharedString,
     StyledImage, UTF16Selection, Window, WindowAppearance, HighlightStyle, InteractiveText, PathBuilder,
@@ -354,47 +355,12 @@ gpui::actions!(
     ]
 );
 
-struct Palette {
-    bg: u32,
-    surface: u32,
-    border: u32,
-    text: u32,
-    muted: u32,
-    accent: u32,
-    on_accent: u32,
-    card: u32,
-    tile: u32,
-}
-
-impl Palette {
-    fn new(dark: bool) -> Self {
-        if dark {
-            Self {
-                bg: 0x16181d,
-                surface: 0x24272e,
-                border: 0x333841,
-                text: 0xe7eaef,
-                muted: 0x98a1ad,
-                accent: 0x5b8cff,
-                on_accent: 0xffffff,
-                card: 0x1e2128,
-                tile: 0x2c3038,
-            }
-        } else {
-            Self {
-                bg: 0xf2f3f5,
-                surface: 0xffffff,
-                border: 0xe1e4e8,
-                text: 0x1f2933,
-                muted: 0x6f7a86,
-                accent: 0x2f6fed,
-                on_accent: 0xffffff,
-                card: 0xffffff,
-                tile: 0xf4f6f9,
-            }
-        }
-    }
-}
+// 设计系统见 src/theme.rs：高级灰 × 香槟金 × 深墨绿 × 午夜蓝。
+// 旧角色名全部保留，全应用换肤即时生效。
+use crate::theme::{
+    shadow_floating, shadow_subtle, RADIUS_L, RADIUS_M, SPACE_L, SPACE_M, SPACE_S, SPACE_XL,
+    FONT_SANS, FONT_SERIF, Palette,
+};
 
 pub struct Reviewer {
     backend: Arc<Backend>,
@@ -873,7 +839,7 @@ impl Reviewer {
             stats_show_time: false,
             stats_heatmap_year: chrono::Local::now().year(),
             stats_heatmap: None,
-            show_preferences: false,
+            show_preferences: matches!(std::env::var("ANKI_GPUI_START_VIEW").as_deref(), Ok("prefs") | Ok("settings")),
             native_preferences: None,
             preferences_loading: false,
             preferences_saving: false,
@@ -944,7 +910,7 @@ impl Reviewer {
             lansync: None,
             lansync_enabled: false,
             lansync_start_error: None,
-            show_lansync: false,
+            show_lansync: matches!(std::env::var("ANKI_GPUI_START_VIEW").as_deref(), Ok("lansync") | Ok("lan")),
             lansync_selected_peer: None,
             pending_csv_import: None,
             deck_id,
@@ -986,7 +952,7 @@ impl Reviewer {
             note_graph_error: None,
             show_note_graph: false,
             note_marked: false,
-            show_browser: false,
+            show_browser: matches!(std::env::var("ANKI_GPUI_START_VIEW").as_deref(), Ok("browser")),
             browser_card_mode: false,
             browser_columns: Vec::new(),
             browser_active_columns: browser_note_columns.clone(),
@@ -1224,7 +1190,10 @@ impl Reviewer {
             reviewer_voice_recording: None,
             reviewer_recorded_voice: None,
             reviewer_voice_notice: None,
-            show_deck_picker: false,
+            show_deck_picker: matches!(
+                std::env::var("ANKI_GPUI_START_VIEW").as_deref(),
+                Ok("deckpicker") | Ok("decks")
+            ),
             deck_context_menu: None,
             deck_reparenting: None,
             deck_drag_source: None,
@@ -6875,10 +6844,10 @@ impl Reviewer {
                 .child("图像遮挡：绘制与编辑形状；滚轮平移，Shift+滚轮水平平移，Ctrl+滚轮缩放；右键或空格+拖动平移")
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-occlude-inactive")
                     .on_click(cx.listener(|this, _, _, cx| { this.image_occlusion_occlude_inactive = !this.image_occlusion_occlude_inactive; cx.notify(); }))
-                    .child(format!("{} 其他卡片遮住非当前形状", if self.image_occlusion_occlude_inactive { "☑" } else { "☐" })))
+                    .child(format!("{} 其他卡片遮住非当前形状", if self.image_occlusion_occlude_inactive { "■" } else { "□" })))
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-toggle-translucent")
                     .on_click(cx.listener(|this, _, _, cx| { this.image_occlusion_masks_translucent = !this.image_occlusion_masks_translucent; cx.notify(); }))
-                    .child(format!("{} 遮挡半透明  L", if self.image_occlusion_masks_translucent { "☑" } else { "☐" })))
+                    .child(format!("{} 遮挡半透明  L", if self.image_occlusion_masks_translucent { "■" } else { "□" })))
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-zoom-out")
                     .on_click(cx.listener(|this, _, _, cx| { this.zoom_image_occlusion(-1); cx.notify(); }))
                     .child("缩小  ["))
@@ -6902,7 +6871,7 @@ impl Reviewer {
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-rotate-cw")
                     .on_click(cx.listener(|this, _, _, cx| { this.rotate_selected_image_occlusion(15.0); cx.notify(); }))
                     .child("↷ 15°"))
-                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("io-delete-selected")
+                .child(div().cursor_pointer().text_color(rgb(0xc57a63)).id("io-delete-selected")
                     .on_click(cx.listener(|this, _, _, cx| { this.delete_selected_image_occlusion(); cx.notify(); }))
                     .child("删除选中形状"))
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-duplicate-selected")
@@ -6937,7 +6906,7 @@ impl Reviewer {
                     .child("卡片组下移"))
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-join-group")
                     .on_click(cx.listener(|this, _, _, cx| { this.image_occlusion_join_selected_group = !this.image_occlusion_join_selected_group; cx.notify(); }))
-                    .child(format!("{} 新形状加入选中卡片组", if self.image_occlusion_join_selected_group { "☑" } else { "☐" })))
+                    .child(format!("{} 新形状加入选中卡片组", if self.image_occlusion_join_selected_group { "■" } else { "□" })))
                 .child(div().cursor_pointer().text_color(rgb(0xffdb70)).id("io-merge-prev")
                     .on_click(cx.listener(|this, _, _, cx| { this.merge_selected_image_occlusion_group(-1); cx.notify(); }))
                     .child("并入上一卡片组"))
@@ -9757,11 +9726,11 @@ impl Reviewer {
                                     .child("删除线"))
                                 .child(div().cursor_pointer().text_color(rgb(palette.accent)).id(("browser-insert-link", index as u64))
                                     .on_click(cx.listener(|this, _, _, cx| this.open_editor_link_dialog(true, cx))).child("插入链接"))
-                                .child(div().cursor_pointer().text_color(rgb(0xc62828)).id(("browser-red-text", index as u64))
+                                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id(("browser-red-text", index as u64))
                                     .on_click(cx.listener(|this, _, _, cx| this.format_browser_edit_color("#c62828", cx))).child("红字"))
                                 .child(div().cursor_pointer().text_color(rgb(0x1565c0)).id(("browser-blue-text", index as u64))
                                     .on_click(cx.listener(|this, _, _, cx| this.format_browser_edit_color("#1565c0", cx))).child("蓝字"))
-                                .child(div().cursor_pointer().text_color(rgb(0x2e7d32)).id(("browser-green-text", index as u64))
+                                .child(div().cursor_pointer().text_color(rgb(palette.forest)).id(("browser-green-text", index as u64))
                                     .on_click(cx.listener(|this, _, _, cx| this.format_browser_edit_color("#2e7d32", cx))).child("绿字"))
                                 .child(div().cursor_pointer().bg(rgb(0xfff2a6)).text_color(rgb(palette.text)).id(("browser-yellow-highlight", index as u64))
                                     .on_click(cx.listener(|this, _, _, cx| this.format_browser_edit_highlight("#fff2a6", cx))).child("黄底"))
@@ -9840,11 +9809,11 @@ impl Reviewer {
                             .child(if suspended { "恢复" } else { "暂停" }))
                         .child(div().cursor_pointer().text_color(rgb(palette.muted)).id(("browser-card-flag-clear", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.flag_browser_card(card_id, 0, cx))).child("清旗"))
-                        .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id(("browser-card-flag-red", card_id as u64))
+                        .child(div().cursor_pointer().text_color(rgb(palette.danger)).id(("browser-card-flag-red", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.flag_browser_card(card_id, 1, cx))).child("红"))
                         .child(div().cursor_pointer().text_color(rgb(0xe29b22)).id(("browser-card-flag-orange", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.flag_browser_card(card_id, 2, cx))).child("橙"))
-                        .child(div().cursor_pointer().text_color(rgb(0x2da44e)).id(("browser-card-flag-green", card_id as u64))
+                        .child(div().cursor_pointer().text_color(rgb(palette.forest)).id(("browser-card-flag-green", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.flag_browser_card(card_id, 3, cx))).child("绿"))
                         .child(div().cursor_pointer().text_color(rgb(0x388bfd)).id(("browser-card-flag-blue", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.flag_browser_card(card_id, 4, cx))).child("蓝"))
@@ -9938,11 +9907,11 @@ impl Reviewer {
                 .child(format!("已选 {} 张卡片 · 旗标：", self.browser_card_selection.len()))
                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("selected-cards-flag-clear")
                     .on_click(cx.listener(|this, _, _, cx| this.set_selected_browser_card_flags(0, cx))).child("清除"))
-                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("selected-cards-flag-red")
+                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("selected-cards-flag-red")
                     .on_click(cx.listener(|this, _, _, cx| this.set_selected_browser_card_flags(1, cx))).child("红"))
                 .child(div().cursor_pointer().text_color(rgb(0xe29b22)).id("selected-cards-flag-orange")
                     .on_click(cx.listener(|this, _, _, cx| this.set_selected_browser_card_flags(2, cx))).child("橙"))
-                .child(div().cursor_pointer().text_color(rgb(0x2da44e)).id("selected-cards-flag-green")
+                .child(div().cursor_pointer().text_color(rgb(palette.forest)).id("selected-cards-flag-green")
                     .on_click(cx.listener(|this, _, _, cx| this.set_selected_browser_card_flags(3, cx))).child("绿"))
                 .child(div().cursor_pointer().text_color(rgb(0x388bfd)).id("selected-cards-flag-blue")
                     .on_click(cx.listener(|this, _, _, cx| this.set_selected_browser_card_flags(4, cx))).child("蓝"))
@@ -9968,11 +9937,11 @@ impl Reviewer {
                     .id("selected-cards-reschedule-new")
                     .on_click(cx.listener(|this, _, _, cx| this.reschedule_selected_browser_cards_as_new(cx)))
                     .child(if self.browser_confirm_reschedule { "再次点击确认重新安排" } else { "重新安排为新卡…" }))
-                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("selected-cards-remove")
+                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("selected-cards-remove")
                     .on_click(cx.listener(|this, _, _, cx| this.remove_selected_browser_cards(cx)))
                     .child(if self.browser_confirm_remove_selected_cards { "再次点击确认删除" } else { "删除选中卡片…" }))
                 .child(if self.browser_confirm_remove_selected_cards {
-                    div().text_color(rgb(0xe5534b)).child("删除卡片不可直接恢复；可用 Anki 撤销恢复。没有其他卡片的笔记也可能随之移除。")
+                    div().text_color(rgb(palette.danger)).child("删除卡片不可直接恢复；可用 Anki 撤销恢复。没有其他卡片的笔记也可能随之移除。")
                         .into_any_element()
                 } else { div().into_any_element() })
                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("clear-card-selection")
@@ -9992,10 +9961,10 @@ impl Reviewer {
                     .child(format!("步长 {}", self.browser_reposition_step)))
                 .child(div().cursor_pointer().text_color(rgb(palette.text)).id("browser-card-reposition-random")
                     .on_click(cx.listener(|this, _, _, cx| { this.browser_reposition_random = !this.browser_reposition_random; cx.notify(); }))
-                    .child(format!("{}随机顺序", if self.browser_reposition_random { "☑ " } else { "☐ " })))
+                    .child(format!("{}随机顺序", if self.browser_reposition_random { "■ " } else { "□ " })))
                 .child(div().cursor_pointer().text_color(rgb(palette.text)).id("browser-card-reposition-shift")
                     .on_click(cx.listener(|this, _, _, cx| { this.browser_reposition_shift = !this.browser_reposition_shift; cx.notify(); }))
-                    .child(format!("{}后移现有卡片", if self.browser_reposition_shift { "☑ " } else { "☐ " })))
+                    .child(format!("{}后移现有卡片", if self.browser_reposition_shift { "■ " } else { "□ " })))
                 .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("browser-card-reposition-apply")
                     .on_click(cx.listener(|this, _, _, cx| this.apply_browser_reposition(cx)))
                     .child(if self.browser_bulk_busy { "重排中…" } else { "应用" }))
@@ -10070,7 +10039,7 @@ impl Reviewer {
                         .child(div().px_2().cursor_pointer().text_color(rgb(if card_selected { palette.accent } else { palette.muted }))
                             .id(("browser-select-card", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_browser_card_selection(card_id, cx)))
-                            .child(if card_selected { "☑" } else { "□" }))
+                            .child(if card_selected { "■" } else { "□" }))
                         .child(div().flex_1().cursor_pointer().hover(|style| style.bg(rgb(palette.tile)))
                             .id(("browser-card-open", card_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.select_browser_card(card_row.clone(), cx)))
@@ -10093,7 +10062,7 @@ impl Reviewer {
                         .child(div().px_2().cursor_pointer().text_color(rgb(if selected { palette.accent } else { palette.muted }))
                             .id(("browser-select-note", note_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_browser_selection(note_id, cx)))
-                            .child(if selected { "☑" } else { "□" }))
+                            .child(if selected { "■" } else { "□" }))
                         .child(div().flex_1().cursor_pointer().hover(|style| style.bg(rgb(palette.tile)))
                             .id(("browser-note-open", note_id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.select_browser_note(note_id, cx)))
@@ -10545,10 +10514,10 @@ impl Reviewer {
                         .child(if self.browser_replace_input.is_empty() { "替换为… / 新父级标签（空白为顶层）".to_string() } else { self.browser_replace_input.clone() }))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("browser-replace-regex")
                         .on_click(cx.listener(|this, _, _, cx| { this.browser_replace_regex = !this.browser_replace_regex; cx.notify(); }))
-                        .child(format!("{}正则", if self.browser_replace_regex { "☑ " } else { "☐ " })))
+                        .child(format!("{}正则", if self.browser_replace_regex { "■ " } else { "□ " })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("browser-replace-case")
                         .on_click(cx.listener(|this, _, _, cx| { this.browser_replace_match_case = !this.browser_replace_match_case; cx.notify(); }))
-                        .child(format!("{}区分大小写", if self.browser_replace_match_case { "☑ " } else { "☐ " })))
+                        .child(format!("{}区分大小写", if self.browser_replace_match_case { "■ " } else { "□ " })))
                     .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("browser-find-replace")
                         .on_click(cx.listener(|this, _, _, cx| this.find_replace_selected_notes(cx)))
                         .child(if self.browser_bulk_busy { "替换中…".to_string() } else { format!("替换字段 ({})", self.browser_selection.len()) }))
@@ -10561,7 +10530,7 @@ impl Reviewer {
                     .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("browser-reparent-tag")
                         .on_click(cx.listener(|this, _, _, cx| this.reparent_tag(cx)))
                         .child(if self.browser_bulk_busy { "处理中…" } else { "移动标签层级" }))
-                    .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("browser-remove-tag-prefix")
+                    .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("browser-remove-tag-prefix")
                         .on_click(cx.listener(|this, _, _, cx| this.remove_tag_prefix(cx)))
                         .child(if self.confirm_remove_tag_prefix { "确认删除" } else { "删除标签及子标签" })))
                 .child(if self.confirm_remove_tag_prefix {
@@ -10694,11 +10663,11 @@ impl Reviewer {
                     .child(div().text_color(rgb(palette.muted)).child("卡片旗标："))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("browser-flag-clear")
                         .on_click(cx.listener(|this, _, _, cx| this.set_selected_note_flags(0, cx))).child("清除"))
-                    .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("browser-flag-red")
+                    .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("browser-flag-red")
                         .on_click(cx.listener(|this, _, _, cx| this.set_selected_note_flags(1, cx))).child("红"))
                     .child(div().cursor_pointer().text_color(rgb(0xe29b22)).id("browser-flag-orange")
                         .on_click(cx.listener(|this, _, _, cx| this.set_selected_note_flags(2, cx))).child("橙"))
-                    .child(div().cursor_pointer().text_color(rgb(0x2da44e)).id("browser-flag-green")
+                    .child(div().cursor_pointer().text_color(rgb(palette.forest)).id("browser-flag-green")
                         .on_click(cx.listener(|this, _, _, cx| this.set_selected_note_flags(3, cx))).child("绿"))
                     .child(div().cursor_pointer().text_color(rgb(0x388bfd)).id("browser-flag-blue")
                         .on_click(cx.listener(|this, _, _, cx| this.set_selected_note_flags(4, cx))).child("蓝")))
@@ -10766,10 +10735,10 @@ impl Reviewer {
                             .child(format!("步长 {}", self.browser_reposition_step)))
                         .child(div().cursor_pointer().text_color(rgb(palette.text)).id("browser-reposition-random")
                             .on_click(cx.listener(|this, _, _, cx| { this.browser_reposition_random = !this.browser_reposition_random; cx.notify(); }))
-                            .child(format!("{}随机顺序", if self.browser_reposition_random { "☑ " } else { "☐ " })))
+                            .child(format!("{}随机顺序", if self.browser_reposition_random { "■ " } else { "□ " })))
                         .child(div().cursor_pointer().text_color(rgb(palette.text)).id("browser-reposition-shift")
                             .on_click(cx.listener(|this, _, _, cx| { this.browser_reposition_shift = !this.browser_reposition_shift; cx.notify(); }))
-                            .child(format!("{}后移现有卡片", if self.browser_reposition_shift { "☑ " } else { "☐ " })))
+                            .child(format!("{}后移现有卡片", if self.browser_reposition_shift { "■ " } else { "□ " })))
                         .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("browser-reposition-apply")
                             .on_click(cx.listener(|this, _, _, cx| this.apply_browser_reposition(cx)))
                             .child(if self.browser_bulk_busy { "重排中…" } else { "应用" }))
@@ -11041,11 +11010,11 @@ impl Reviewer {
                 .on_click(cx.listener(|this, _, _, cx| this.open_editor_link_dialog(false, cx))).child("插入链接"))
             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("add-note-remove-format")
                 .on_click(cx.listener(|this, _, _, cx| this.remove_add_note_format(cx))).child("清除格式  Ctrl+R"))
-            .child(div().cursor_pointer().text_color(rgb(0xc62828)).id("add-note-red-text")
+            .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("add-note-red-text")
                 .on_click(cx.listener(|this, _, _, cx| this.format_add_note_color("#c62828", cx))).child("红字"))
             .child(div().cursor_pointer().text_color(rgb(0x1565c0)).id("add-note-blue-text")
                 .on_click(cx.listener(|this, _, _, cx| this.format_add_note_color("#1565c0", cx))).child("蓝字"))
-            .child(div().cursor_pointer().text_color(rgb(0x2e7d32)).id("add-note-green-text")
+            .child(div().cursor_pointer().text_color(rgb(palette.forest)).id("add-note-green-text")
                 .on_click(cx.listener(|this, _, _, cx| this.format_add_note_color("#2e7d32", cx))).child("绿字"))
             .child(div().cursor_pointer().bg(rgb(0xfff2a6)).text_color(rgb(palette.text)).id("add-note-yellow-highlight")
                 .on_click(cx.listener(|this, _, _, cx| this.format_add_note_highlight("#fff2a6", cx))).child("黄底"))
@@ -11194,7 +11163,7 @@ impl Reviewer {
                         .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("managed-template-cancel")
                             .on_click(cx.listener(|this, _, _, cx| { this.template_manager_open = false; this.template_manager_type = None; this.template_manager_error = None; cx.notify(); }))
                             .child("取消"))
-                        .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("managed-notetype-remove")
+                        .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("managed-notetype-remove")
                             .on_click(cx.listener(|this, _, _, cx| this.request_remove_managed_notetype(cx))).child("删除笔记类型")));
                 if self.template_manager_type.is_some() {
                     manager = manager.child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-notetype-restore-stock")
@@ -11208,7 +11177,7 @@ impl Reviewer {
                 if self.template_manager_confirm_delete {
                     manager = manager.child(div().flex().items_center().gap_3().text_size(px(11.))
                         .child(div().text_color(rgb(palette.muted)).child("删除模板会一并移除由它生成的卡片；变更需点“保存到 Anki”后生效。"))
-                        .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("managed-template-confirm-delete")
+                        .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("managed-template-confirm-delete")
                             .on_click(cx.listener(|this, _, _, cx| this.confirm_remove_managed_template(cx))).child("确认移除"))
                         .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("managed-template-cancel-delete")
                             .on_click(cx.listener(|this, _, _, cx| { this.template_manager_confirm_delete = false; cx.notify(); })).child("保留")));
@@ -11216,7 +11185,7 @@ impl Reviewer {
                 if self.template_manager_confirm_remove_notetype {
                     manager = manager.child(div().flex().items_center().gap_3().text_size(px(11.))
                         .child(div().text_color(rgb(palette.muted)).child(format!("删除此笔记类型会同时移除其 {} 条笔记及其全部卡片；提交后可用 Anki 撤销恢复。", self.template_manager_notetype_use_count)))
-                        .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("managed-notetype-confirm-remove")
+                        .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("managed-notetype-confirm-remove")
                             .on_click(cx.listener(|this, _, _, cx| this.remove_managed_notetype(cx))).child("确认删除类型与笔记"))
                         .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("managed-notetype-cancel-remove")
                             .on_click(cx.listener(|this, _, _, cx| { this.template_manager_confirm_remove_notetype = false; cx.notify(); })).child("取消")));
@@ -11307,22 +11276,22 @@ impl Reviewer {
                         .child(div().flex().items_center().gap_3().flex_wrap().text_size(px(11.))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-toggle-sticky")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_managed_field_setting(0, cx)))
-                                .child(format!("{} 固定字段", if selected_field_config.sticky { "☑" } else { "☐" })))
+                                .child(format!("{} 固定字段", if selected_field_config.sticky { "■" } else { "□" })))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-toggle-rtl")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_managed_field_setting(1, cx)))
-                                .child(format!("{} 从右向左", if selected_field_config.rtl { "☑" } else { "☐" })))
+                                .child(format!("{} 从右向左", if selected_field_config.rtl { "■" } else { "□" })))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-toggle-plain")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_managed_field_setting(2, cx)))
-                                .child(format!("{} 纯文本", if selected_field_config.plain_text { "☑" } else { "☐" })))
+                                .child(format!("{} 纯文本", if selected_field_config.plain_text { "■" } else { "□" })))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-toggle-collapsed")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_managed_field_setting(3, cx)))
-                                .child(format!("{} 折叠", if selected_field_config.collapsed { "☑" } else { "☐" })))
+                                .child(format!("{} 折叠", if selected_field_config.collapsed { "■" } else { "□" })))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-toggle-exclude-search")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_managed_field_setting(4, cx)))
-                                .child(format!("{} 排除搜索", if selected_field_config.exclude_from_search { "☑" } else { "☐" })))
+                                .child(format!("{} 排除搜索", if selected_field_config.exclude_from_search { "■" } else { "□" })))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-toggle-protect")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_managed_field_setting(5, cx)))
-                                .child(format!("{} 防止删除", if selected_field_config.prevent_deletion { "☑" } else { "☐" }))))
+                                .child(format!("{} 防止删除", if selected_field_config.prevent_deletion { "■" } else { "□" }))))
                         .child(div().flex().items_center().gap_3().text_size(px(11.))
                             .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("managed-field-font")
                                 .on_click(cx.listener(|this, _, _, cx| this.cycle_managed_field_font(cx)))
@@ -11348,7 +11317,7 @@ impl Reviewer {
                     if self.template_manager_confirm_delete_field {
                         field_manager = field_manager.child(div().flex().items_center().gap_3().text_size(px(11.))
                             .child(div().text_color(rgb(palette.muted)).child("删除后，该字段的所有笔记内容会在保存时移除；此操作可通过 Anki 撤销。"))
-                            .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("managed-note-field-confirm-delete")
+                            .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("managed-note-field-confirm-delete")
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm_remove_managed_field(cx))).child("确认删除"))
                             .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("managed-note-field-cancel-delete")
                                 .on_click(cx.listener(|this, _, _, cx| { this.template_manager_confirm_delete_field = false; cx.notify(); })).child("保留")));
@@ -11644,12 +11613,12 @@ impl Reviewer {
         let mut panel = div()
             .flex_1()
             .w_full()
-            .p_4()
+            .p(SPACE_L)
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .text_size(px(12.))
-            .font_family("Microsoft YaHei")
+            .font_family(FONT_SANS)
             .text_color(rgb(palette.text))
             .child(
                 div()
@@ -11756,7 +11725,7 @@ impl Reviewer {
                             .rounded_sm()
                             .bg(rgb(palette.tile))
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(0xe5534b)))
+                            .hover(|style| style.bg(rgb(palette.danger)))
                             .id("lansync-unpair")
                             .on_click(cx.listener(|this, _, _, cx| this.unpair_lansync_peer(cx)))
                             .child("解除配对"),
@@ -11794,7 +11763,7 @@ impl Reviewer {
                                 "已关闭"
                             }),
                     )
-                    .child(div().text_color(rgb(0xd1242f)).child(error.clone()))
+                    .child(div().text_color(rgb(palette.danger)).child(error.clone()))
                     .child(div().text_size(px(10.)).text_color(rgb(palette.muted))
                         .child("可先关闭占用 UDP 46000 / TCP 5600 的其他程序，或在偏好设置里关闭局域网同步。"));
             }
@@ -11806,7 +11775,13 @@ impl Reviewer {
                 );
             }
         }
-        panel.into_any_element()
+        panel
+            .with_animation(
+                "lansync-fade",
+                Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
+                |element, delta| element.opacity(delta),
+            )
+            .into_any_element()
     }
 
     fn save_reviewer_settings(&mut self) {
@@ -14121,21 +14096,23 @@ impl Reviewer {
 
     fn top_bar(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .h(px(54.))
-            .px_5()
+            .h(px(58.))
+            .px(px(28.))
             .flex()
             .items_center()
+            .border_b_1()
+            .border_color(rgb(palette.hairline))
             .child(
                 div()
-                    .size(px(32.))
+                    .size(px(30.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_md()
-                    .text_size(px(20.))
-                    .text_color(rgb(palette.muted))
+                    .text_size(px(16.))
+                    .text_color(rgb(palette.faint))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.tile)))
+                    .hover(|style| style.bg(rgb(palette.tile)).text_color(rgb(palette.text)))
                     .id("review-back")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_picker(cx)))
                     .child("▾"),
@@ -14144,8 +14121,9 @@ impl Reviewer {
                 div()
                     .flex_1()
                     .text_center()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight(600.))
+                    .font_family(FONT_SERIF)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight(500.))
                     .text_color(rgb(palette.text))
                     .cursor_pointer()
                     .id("deck-picker-title")
@@ -14153,7 +14131,7 @@ impl Reviewer {
                     .child(self.deck_title()),
             )
             .child(
-                div().px_2().py_1().rounded_sm().cursor_pointer()
+                div().px_3().py_1().rounded_md().cursor_pointer()
                     .hover(|style| style.bg(rgb(palette.tile)))
                     .text_size(px(12.)).text_color(rgb(palette.muted))
                     .id("open-add-note")
@@ -14161,7 +14139,7 @@ impl Reviewer {
                     .child("添加"),
             )
             .child(
-                div().px_2().py_1().rounded_sm().cursor_pointer()
+                div().px_3().py_1().rounded_md().cursor_pointer()
                     .hover(|style| style.bg(rgb(palette.tile)))
                     .text_size(px(12.)).text_color(rgb(palette.muted))
                     .id("open-browser")
@@ -14169,7 +14147,7 @@ impl Reviewer {
                     .child("浏览"),
             )
             .child(
-                div().px_2().py_1().rounded_sm().cursor_pointer()
+                div().px_3().py_1().rounded_md().cursor_pointer()
                     .hover(|style| style.bg(rgb(palette.tile)))
                     .text_size(px(12.)).text_color(rgb(palette.muted))
                     .id("open-preferences")
@@ -14277,7 +14255,7 @@ impl Reviewer {
             .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
                 .id("toggle-ankiconnect")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_ankiconnect(cx)))
-                .child(if self.ankiconnect_enabled { "☑ 开启" } else { "☐ 关闭" })));
+                .child(if self.ankiconnect_enabled { "■ 开启" } else { "□ 关闭" })));
         let ankiconnect_port = self
             .ankiconnect
             .as_ref()
@@ -14308,7 +14286,7 @@ impl Reviewer {
                     .child(ankiconnect_port)));
         }
         if let Some(error) = &self.ankiconnect_error {
-            rows = rows.child(div().text_size(px(10.)).text_color(rgb(0xd1242f)).child(error.clone()));
+            rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.danger)).child(error.clone()));
         }
         rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
             .child(match &self.lansync {
@@ -14318,9 +14296,9 @@ impl Reviewer {
             .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
                 .id("toggle-lansync")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync(cx)))
-                .child(if self.lansync_enabled { "☑ 开启" } else { "☐ 关闭" })));
+                .child(if self.lansync_enabled { "■ 开启" } else { "□ 关闭" })));
         if let Some(error) = &self.lansync_start_error {
-            rows = rows.child(div().text_size(px(10.)).text_color(rgb(0xd1242f)).child(error.clone()));
+            rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.danger)).child(error.clone()));
         }
 
         rows = rows.child(div().mt_2().font_weight(FontWeight(600.)).child("键盘快捷键"));
@@ -14330,7 +14308,7 @@ impl Reviewer {
             .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
                 .id("toggle-spacebar-rates-card")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_spacebar_rates_card(cx)))
-                .child(if self.spacebar_rates_card { "☑ 开启" } else { "☐ 关闭" })));
+                .child(if self.spacebar_rates_card { "■ 开启" } else { "□ 关闭" })));
         let shortcut_labels = ["显示答案", "提交/显示答案", "显示全部挖空", "评分：重来", "评分：困难", "评分：良好", "评分：容易", "撤销", "重做"];
         for (index, label) in shortcut_labels.iter().enumerate() {
             let action_label = (*label).to_string();
@@ -14370,19 +14348,24 @@ impl Reviewer {
         } else {
             panel = panel.child("偏好设置尚未加载");
         }
-        if self.preferences_saved { panel = panel.child(div().text_color(rgb(0x2da44e)).child("已保存到 Anki 集合偏好设置")); }
+        if self.preferences_saved { panel = panel.child(div().text_color(rgb(palette.forest)).child("已保存到 Anki 集合偏好设置")); }
         if self.native_preferences.is_some() {
-            if let Some(error) = &self.preferences_error { panel = panel.child(div().text_color(rgb(0xe5534b)).child(error.clone())); }
+            if let Some(error) = &self.preferences_error { panel = panel.child(div().text_color(rgb(palette.danger)).child(error.clone())); }
         }
         panel = panel.child(div().flex().justify_end().gap_2()
-            .child(div().cursor_pointer().px_3().py_2().rounded_sm().bg(rgb(palette.tile)).id("cancel-preferences")
+            .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile))).id("cancel-preferences")
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_native_preferences(cx)))
                 .child("取消"))
-            .child(div().cursor_pointer().px_3().py_2().rounded_sm().bg(rgb(palette.accent)).text_color(rgb(palette.on_accent)).id("save-preferences")
+            .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).bg(rgb(palette.accent)).text_color(rgb(palette.on_accent)).hover(|style| style.bg(rgb(palette.accent_hover))).id("save-preferences")
                 .on_click(cx.listener(|this, _, _, cx| this.save_native_preferences(cx)))
                 .child(if self.preferences_saving { "保存中…" } else { "保存到 Anki" })));
-        div().size_full().absolute().top_0().left_0().flex().items_center().justify_center().bg(rgba(0x00000088))
-            .child(panel).into_any_element()
+        div().size_full().absolute().top_0().left_0().flex().items_center().justify_center().bg(rgba(0x00000077))
+            .child(panel.with_animation(
+                "prefs-fade",
+                Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
+                |element, delta| element.opacity(delta),
+            ))
+            .into_any_element()
     }
 
     fn deck_picker(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -14409,12 +14392,17 @@ impl Reviewer {
         }
 
         let mut list = div()
-            .max_h(px(620.))
+            .max_h(px(560.))
             .id("deck-list")
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_1();
+            .gap_1()
+            .p_1()
+            .rounded(RADIUS_M)
+            .bg(rgb(palette.card))
+            .border_1()
+            .border_color(rgb(palette.hairline));
         let mut hide_descendants_below: Option<u32> = None;
         for (id, name, level, counts, collapsed, has_children) in decks {
             if let Some(parent_level) = hide_descendants_below {
@@ -14491,7 +14479,7 @@ impl Reviewer {
                             this.deck_context_menu = None;
                             cx.notify();
                         })).child("重命名…"))
-                    .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id(("deck-context-delete", id as u64))
+                    .child(div().cursor_pointer().text_color(rgb(palette.danger)).id(("deck-context-delete", id as u64))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.deck_id = Some(id);
                             this.confirm_remove_deck = true;
@@ -14556,12 +14544,12 @@ impl Reviewer {
                 div().flex().items_center().gap_2().text_size(px(11.)).text_color(rgb(palette.muted))
                     .child("复习热力图")
                     .child(div().flex().items_center().gap_1()
-                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.text)).id("heatmap-year-prev")
                             .on_click(cx.listener(|this, _, _, cx| this.shift_heatmap_year(-1, cx)))
                             .child("‹"))
                         .child(div().text_color(rgb(palette.text)).child(self.stats_heatmap_year.to_string()))
-                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.text)).id("heatmap-year-next")
                             .on_click(cx.listener(|this, _, _, cx| this.shift_heatmap_year(1, cx)))
                             .child("›"))));
@@ -14648,7 +14636,7 @@ impl Reviewer {
             review_history_chart = review_history_chart
                 .child(div().flex().items_center().gap_2().text_size(px(10.))
                     .child(div().text_color(rgb(palette.muted)).child(format!("最近 {} 天{}", if self.stats_days == 0 { "全部".to_string() } else { self.stats_days.to_string() }, if self.stats_show_time { "复习用时" } else { "复习量" })))
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.text)).id("collection-stats-toggle-time")
                         .on_click(cx.listener(|this, _, _, cx| { this.stats_show_time = !this.stats_show_time; cx.notify(); }))
                         .child(if self.stats_show_time { "显示次数" } else { "显示用时" }))
@@ -14889,7 +14877,7 @@ impl Reviewer {
                 .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("修改的预设设置会影响共用该预设的牌组；每日上限 0 表示不提供该类卡片。FSRS 开关影响整个集合。"))
                 .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("以下传统倍率仅在 FSRS 关闭时用于间隔计算。"))
                 .when(!options.fsrs, |panel| panel.child(legacy_scheduler_controls))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.preset_name_active { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-preset-name")
@@ -14905,19 +14893,19 @@ impl Reviewer {
                         .text_color(rgb(palette.on_accent)).id("remove-deck-preset")
                         .on_click(cx.listener(|this, _, _, cx| this.remove_current_preset(cx)))
                         .child(if config_id == 1 { "默认预设不能删除" } else if self.confirm_remove_preset { "再次点击确认删除" } else { "删除预设" })))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(palette.text)).id("toggle-fsrs")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_fsrs(cx)))
-                        .child(format!("{} 启用 FSRS（集合级）", if options.fsrs { "☑" } else { "☐" })))
+                        .child(format!("{} 启用 FSRS（集合级）", if options.fsrs { "■" } else { "□" })))
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(if options.fsrs { palette.text } else { palette.muted })).id("toggle-fsrs-reschedule")
                         .on_click(cx.listener(|this, _, _, cx| { if this.deck_options.as_ref().is_some_and(|options| options.fsrs) { this.deck_fsrs_reschedule = !this.deck_fsrs_reschedule; } cx.notify(); }))
-                        .child(format!("{} 保存时重排现有卡片（仅 FSRS）", if self.deck_fsrs_reschedule && options.fsrs { "☑" } else { "☐" })))
+                        .child(format!("{} 保存时重排现有卡片（仅 FSRS）", if self.deck_fsrs_reschedule && options.fsrs { "■" } else { "□" })))
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(if options.fsrs { palette.text } else { palette.muted })).id("toggle-fsrs-legacy-evaluate")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_limit_option(3, cx)))
-                        .child(format!("{} FSRS 旧算法评估（集合级）", if options.fsrs_legacy_evaluate { "☑" } else { "☐" })))
+                        .child(format!("{} FSRS 旧算法评估（集合级）", if options.fsrs_legacy_evaluate { "■" } else { "□" })))
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 9 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-desired-retention")
@@ -14953,7 +14941,7 @@ impl Reviewer {
                 .child(if self.fsrs_simulator_open {
                     div().w_full().p_3().rounded_md().bg(rgb(palette.surface)).flex().flex_col().gap_2()
                         .child(div().text_size(px(12.)).text_color(rgb(palette.text)).child("模拟未来复习负荷与记忆量（Anki FSRS 模拟器）"))
-                        .child(div().flex().items_center().gap_2()
+                        .child(div().flex().flex_wrap().items_center().gap_2()
                             .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(if !self.fsrs_simulator_workload_mode { palette.accent } else { palette.surface }))
                                 .text_color(rgb(if !self.fsrs_simulator_workload_mode { palette.on_accent } else { palette.text })).id("fsrs-mode-review")
                                 .on_click(cx.listener(|this, _, _, cx| { this.fsrs_simulator_workload_mode = false; this.fsrs_simulation = None; this.fsrs_workload_simulation = None; cx.notify(); }))
@@ -14976,7 +14964,7 @@ impl Reviewer {
                                     }))
                                     .child(format!("{} {}", day, easy_day_label(value)))
                             })))
-                        .child(div().flex().items_center().gap_2()
+                        .child(div().flex().flex_wrap().items_center().gap_2()
                             .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.bg))
                                 .border_1().border_color(rgb(if self.deck_option_input_active == 27 { palette.accent } else { palette.border }))
                                 .cursor_text().id("fsrs-simulator-days")
@@ -14994,15 +14982,15 @@ impl Reviewer {
                         .child(div().text_size(px(10.)).text_color(rgb(palette.muted))
                             .child(if self.fsrs_simulator_workload_mode { "比较不同目标保留率下的总复习量、预计耗时和期末记忆量。" } else { "使用当前预设的 FSRS 参数、每日限额、简单日和复习排序；额外新卡数为模拟期间加入的卡片。" }))
                         .child(if let Some(error) = &self.fsrs_simulation_error {
-                            div().text_size(px(10.)).text_color(rgb(0xe5534b)).child(error.clone())
+                            div().text_size(px(10.)).text_color(rgb(palette.danger)).child(error.clone())
                         } else { div() })
                         .child(fsrs_simulation_results).into_any_element()
                 } else { div().into_any_element() })
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(palette.text)).id("toggle-fsrs-health-check")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_limit_option(2, cx)))
-                        .child(format!("{} 优化时运行 FSRS 健康检查", if options.fsrs_health_check { "☑" } else { "☐" })))
+                        .child(format!("{} 优化时运行 FSRS 健康检查", if options.fsrs_health_check { "■" } else { "□" })))
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 22 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-fsrs-ignore-before")
@@ -15020,7 +15008,7 @@ impl Reviewer {
                         .child(if self.fsrs_ignored_before_count_busy { "正在统计优化样本…" } else { "统计优化样本" }))
                     .child(div().text_size(px(10.)).text_color(rgb(palette.muted))
                         .child(self.fsrs_ignored_before_count_report.clone().unwrap_or_else(|| "按当前忽略日期和搜索条件估算可参与 FSRS 优化的卡片数。".into()))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 24 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-fsrs-param-search")
@@ -15028,7 +15016,7 @@ impl Reviewer {
                         .child(format!("FSRS 优化搜索条件（留空时按预设优化）：{}", if self.deck_option_param_search_input.is_empty() { "未设置" } else { &self.deck_option_param_search_input })))
                     .child(div().flex_1().text_size(px(10.)).text_color(rgb(palette.muted))
                         .child("支持 Anki 浏览器搜索语法；作用于当前共享预设。")))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 25 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-card-state-customizer")
@@ -15036,7 +15024,7 @@ impl Reviewer {
                         .child(format!("卡片状态自定义规则（V3 调度器）：{}", if self.deck_card_state_customizer.is_empty() { "未设置" } else { &self.deck_card_state_customizer })))
                     .child(div().flex_1().text_size(px(10.)).text_color(rgb(palette.muted))
                         .child("按 Anki 状态自定义器语法调整新卡、学习和复习卡的调度状态；留空使用默认规则。")))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 26 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-fsrs-parameters")
@@ -15047,11 +15035,11 @@ impl Reviewer {
                 .child(div().flex().items_center().gap_3().text_size(px(11.))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-ignore-review-limit")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_limit_option(0, cx)))
-                        .child(format!("{} 新卡不受复习上限限制", if options.new_cards_ignore_review_limit { "☑" } else { "☐" })))
+                        .child(format!("{} 新卡不受复习上限限制", if options.new_cards_ignore_review_limit { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-all-parent-limits")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_limit_option(1, cx)))
-                        .child(format!("{} 应用所有上级牌组的每日上限", if options.apply_all_parent_limits { "☑" } else { "☐" }))))
-                .child(div().flex().items_center().gap_2()
+                        .child(format!("{} 应用所有上级牌组的每日上限", if options.apply_all_parent_limits { "■" } else { "□" }))))
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 1 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-new-per-day")
@@ -15063,7 +15051,7 @@ impl Reviewer {
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 2; cx.notify(); }))
                         .child(format!("每日复习上限：{}", self.deck_option_review_input))))
                 .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("当前牌组每日限额覆盖（留空继承共享预设）："))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 18 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-new-limit-override")
@@ -15074,13 +15062,13 @@ impl Reviewer {
                         .cursor_text().id("deck-review-limit-override")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 19; cx.notify(); }))
                         .child(format!("本牌组复习上限：{}", self.deck_review_limit_override))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 20 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-retention-override")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 20; cx.notify(); }))
                         .child(format!("本牌组期望保留率覆盖（0.70–0.97，留空继承）：{}", self.deck_desired_retention_override))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 3 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-learning-steps")
@@ -15093,7 +15081,7 @@ impl Reviewer {
                         .border_1().border_color(rgb(palette.border)).text_color(rgb(palette.text)).id("cycle-review-order")
                         .on_click(cx.listener(|this, _, _, cx| this.cycle_deck_review_order(cx)))
                         .child(format!("复习顺序：{} ↻", review_order_label(review_order, options.fsrs)))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 21 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-relearning-steps")
@@ -15104,7 +15092,7 @@ impl Reviewer {
                 .child(if let Some(warning) = relearning_step_warning {
                     div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child(warning).into_any_element()
                 } else { div().into_any_element() })
-                .when(!options.fsrs, |panel| panel.child(div().flex().items_center().gap_2()
+                .when(!options.fsrs, |panel| panel.child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 4 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-graduate-good")
@@ -15115,7 +15103,7 @@ impl Reviewer {
                         .cursor_text().id("deck-graduate-easy")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 5; cx.notify(); }))
                         .child(format!("Easy 毕业间隔（天）：{}", self.deck_option_graduate_easy)))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 6 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-maximum-interval")
@@ -15134,14 +15122,14 @@ impl Reviewer {
                 .child(div().flex().items_center().gap_2().text_size(px(11.))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-bury-new")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(0, cx)))
-                        .child(format!("{} 新卡互埋", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_new) { "☑" } else { "☐" })))
+                        .child(format!("{} 新卡互埋", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_new) { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-bury-reviews")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(1, cx)))
-                        .child(format!("{} 复习卡互埋", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_reviews) { "☑" } else { "☐" })))
+                        .child(format!("{} 复习卡互埋", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_reviews) { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-bury-interday")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(2, cx)))
-                        .child(format!("{} 学习卡互埋", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_interday_learning) { "☑" } else { "☐" }))))
-                .child(div().flex().items_center().gap_2()
+                        .child(format!("{} 学习卡互埋", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_interday_learning) { "■" } else { "□" }))))
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(palette.text)).id("cycle-new-card-order")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(4, cx)))
@@ -15150,7 +15138,7 @@ impl Reviewer {
                         .text_color(rgb(palette.text)).id("cycle-leech-action")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(3, cx)))
                         .child(format!("Leech：{} ↻", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.leech_action == 1) { "仅标记" } else { "暂停卡片" }))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(palette.text)).id("cycle-new-card-gather")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(5, cx)))
@@ -15162,20 +15150,20 @@ impl Reviewer {
                 .child(div().flex().items_center().gap_3().text_size(px(11.))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-show-timer")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(7, cx)))
-                        .child(format!("{} 显示计时器", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.show_timer) { "☑" } else { "☐" })))
+                        .child(format!("{} 显示计时器", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.show_timer) { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-stop-timer")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(8, cx)))
-                        .child(format!("{} 显示答案时停止计时", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.stop_timer_on_answer) { "☑" } else { "☐" })))
+                        .child(format!("{} 显示答案时停止计时", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.stop_timer_on_answer) { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-disable-autoplay")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(9, cx)))
-                        .child(format!("{} 停用自动播放", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.disable_autoplay) { "☑" } else { "☐" })))
+                        .child(format!("{} 停用自动播放", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.disable_autoplay) { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-wait-audio")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(10, cx)))
-                        .child(format!("{} 音频播放完后显示答案", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.wait_for_audio) { "☑" } else { "☐" })))
+                        .child(format!("{} 音频播放完后显示答案", if config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.wait_for_audio) { "■" } else { "□" })))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-replay-question-audio")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(15, cx)))
-                        .child(format!("{} 答案重播时附带问题面音频", if !config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.skip_question_when_replaying_answer) { "☑" } else { "☐" }))))
-                .child(div().flex().items_center().gap_2()
+                        .child(format!("{} 答案重播时附带问题面音频", if !config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.skip_question_when_replaying_answer) { "■" } else { "□" }))))
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(palette.text)).id("cycle-question-action")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(11, cx)))
@@ -15184,7 +15172,7 @@ impl Reviewer {
                         .text_color(rgb(palette.text)).id("cycle-answer-action")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(12, cx)))
                         .child(format!("自动前进的答案动作：{} ↻", answer_action_label(config.and_then(|config| config.config.as_ref()).map(|values| values.answer_action).unwrap_or_default())))))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .text_color(rgb(palette.text)).id("cycle-new-review-mix")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(13, cx)))
@@ -15202,12 +15190,12 @@ impl Reviewer {
                             .child(format!("{} {} ↻", day, easy_day_label(value)))
                     })))
                 .child(if !has_normal_easy_day {
-                    div().text_size(px(10.)).text_color(rgb(0xe5534b)).child("至少保留一天为正常负荷，避免所有日期都被降低。")
+                    div().text_size(px(10.)).text_color(rgb(palette.danger)).child("至少保留一天为正常负荷，避免所有日期都被降低。")
                 } else { div() })
                 .child(if easy_days_changed && !(options.fsrs && self.deck_fsrs_reschedule) {
                     div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child("简单日设置已更改；现有卡片间隔未重排。启用 FSRS 并勾选“保存时重排现有卡片”可应用到现有排程。")
                 } else { div() })
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 11 { palette.accent } else { palette.border }))
                         .cursor_text().id("deck-question-seconds")
@@ -15225,7 +15213,7 @@ impl Reviewer {
                     .child(if self.confirm_restore_deck_config {
                         div().flex().items_center().gap_3()
                             .child(div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child("将重置此共享预设，并可能重排其牌组的新卡。"))
-                            .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("confirm-restore-deck-config")
+                            .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-restore-deck-config")
                                 .on_click(cx.listener(|this, _, _, cx| this.restore_deck_config_defaults(cx)))
                                 .child(if self.new_deck_busy { "恢复中…" } else { "确认恢复" }))
                             .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-restore-deck-config")
@@ -15276,32 +15264,32 @@ impl Reviewer {
                                     .child("关闭"),
                             ),
                     )
-                    .child(div().flex().items_center().gap_2()
+                    .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.bg))
                             .border_1().border_color(rgb(if self.new_deck_name_active { palette.accent } else { palette.border }))
                             .cursor_text().id("new-deck-name")
                             .on_click(cx.listener(|this, _, _, cx| { this.new_deck_name_active = true; this.deck_overview_error = None; cx.notify(); }))
                             .child(if self.new_deck_name.is_empty() { "新牌组名称 / 重命名…".to_string() } else { self.new_deck_name.clone() }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("create-deck")
                             .on_click(cx.listener(|this, _, _, cx| this.create_deck(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "新建" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("open-filtered-deck-form")
                             .on_click(cx.listener(|this, _, _, cx| { this.show_filtered_deck_form = !this.show_filtered_deck_form; this.new_deck_name_active = false; this.filtered_deck_input_active = if this.show_filtered_deck_form { 1 } else { 0 }; cx.notify(); }))
                             .child("筛选牌组"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("rename-deck")
                             .on_click(cx.listener(|this, _, _, cx| this.rename_selected_deck(cx)))
                             .child("重命名所选"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
-                            .text_color(rgb(0xe5534b)).id("remove-deck")
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
+                            .text_color(rgb(palette.danger)).id("remove-deck")
                             .on_click(cx.listener(|this, _, _, cx| { this.confirm_remove_deck = true; cx.notify(); }))
                             .child("删除所选")))
                     .child(if self.show_filtered_deck_form {
                         div().w_full().p_3().rounded_md().bg(rgb(palette.bg)).flex().flex_col().gap_2()
                             .child(div().text_size(px(13.)).font_weight(FontWeight(600.)).child("创建筛选牌组（使用 Anki 搜索语法）"))
-                            .child(div().flex().items_center().gap_2()
+                            .child(div().flex().flex_wrap().items_center().gap_2()
                                 .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                                     .border_1().border_color(rgb(if self.filtered_deck_input_active == 1 { palette.accent } else { palette.border }))
                                     .cursor_text().id("filtered-deck-name")
@@ -15319,7 +15307,7 @@ impl Reviewer {
                                 .child(format!("搜索条件：{}", self.filtered_deck_search)))
                             .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-second-filter")
                                 .on_click(cx.listener(|this, _, _, cx| { this.filtered_deck_second_enabled = !this.filtered_deck_second_enabled; this.filtered_deck_input_active = if this.filtered_deck_second_enabled { 4 } else { 0 }; cx.notify(); }))
-                                .child(format!("{} 添加第二条搜索条件", if self.filtered_deck_second_enabled { "☑" } else { "☐" })))
+                                .child(format!("{} 添加第二条搜索条件", if self.filtered_deck_second_enabled { "■" } else { "□" })))
                             .child(if self.filtered_deck_second_enabled {
                                 div().flex().items_center().gap_2()
                                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15345,7 +15333,7 @@ impl Reviewer {
                                 } else { div().into_any_element() })
                                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("filtered-deck-reschedule")
                                     .on_click(cx.listener(|this, _, _, cx| { this.filtered_deck_reschedule = !this.filtered_deck_reschedule; cx.notify(); }))
-                                    .child(format!("{} 复习后重新安排到期日", if self.filtered_deck_reschedule { "☑" } else { "☐" })))
+                                    .child(format!("{} 复习后重新安排到期日", if self.filtered_deck_reschedule { "■" } else { "□" })))
                                 .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("create-filtered-deck")
                                     .on_click(cx.listener(|this, _, _, cx| this.create_filtered_deck(cx)))
                                     .child(if self.new_deck_busy { "创建中…" } else { "创建并构建" }))
@@ -15360,21 +15348,23 @@ impl Reviewer {
                     } else { div().into_any_element() })
                     .child(if selected_is_filtered {
                         div().flex().items_center().gap_2()
-                            .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                            .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                                 .text_color(rgb(palette.accent)).id("rebuild-filtered-deck")
                                 .on_click(cx.listener(|this, _, _, cx| this.maintain_filtered_deck(true, cx)))
                                 .child(if self.new_deck_busy { "处理中…" } else { "重建筛选牌组" }))
-                            .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                            .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                                 .text_color(rgb(palette.muted)).id("empty-filtered-deck")
                                 .on_click(cx.listener(|this, _, _, cx| this.maintain_filtered_deck(false, cx)))
                                 .child("清空并返回卡片")).into_any_element()
                     } else { div().into_any_element() })
-                    .child(div().flex().items_center().gap_2()
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                    .child(list)
+                    .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("学习操作"))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("sort-deck-new-cards")
                             .on_click(cx.listener(|this, _, _, cx| this.sort_current_deck(false, cx)))
                             .child("重排当前牌组新卡"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("randomize-deck-new-cards")
                             .on_click(cx.listener(|this, _, _, cx| this.sort_current_deck(true, cx)))
                             .child("随机重排新卡"))
@@ -15393,46 +15383,47 @@ impl Reviewer {
                                     .on_click(cx.listener(|this, _, _, cx| this.unbury_current_deck(1, cx)))
                                     .child("取消同胞埋藏")).into_any_element()
                         }))
-                    .child(div().flex().items_center().gap_2()
+                    .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                             .border_1().border_color(rgb(if self.custom_study_amount_active { palette.accent } else { palette.border }))
                             .cursor_text().id("custom-study-amount")
                             .on_click(cx.listener(|this, _, _, cx| { this.custom_study_amount_active = true; this.deck_overview_error = None; cx.notify(); }))
                             .child(format!("数量/天数：{}", self.custom_study_amount_input)))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("custom-study-new-limit")
                             .on_click(cx.listener(|this, _, _, cx| this.run_custom_study_from_input(0, cx)))
                             .child("增加新卡额度"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("custom-study-review-limit")
                             .on_click(cx.listener(|this, _, _, cx| this.run_custom_study_from_input(1, cx)))
                             .child("增加复习额度"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("custom-study-forgot")
                             .on_click(cx.listener(|this, _, _, cx| this.run_custom_study_from_input(2, cx)))
                             .child("重学最近遗忘卡"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("custom-study-ahead")
                             .on_click(cx.listener(|this, _, _, cx| this.run_custom_study_from_input(3, cx)))
                             .child("提前复习"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("custom-study-preview-new")
                             .on_click(cx.listener(|this, _, _, cx| this.run_custom_study_from_input(4, cx)))
                             .child("预览最近添加的新卡")))
-                    .child(div().flex().items_center().gap_2()
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                    .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("导入导出"))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("import-apkg")
                             .on_click(cx.listener(|this, _, _, cx| this.import_package_dialog(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "导入 .apkg" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("export-current-deck")
                             .on_click(cx.listener(|this, _, _, cx| this.export_package_dialog(Some(this.deck_id.unwrap_or(1)), cx)))
                             .child("导出当前牌组"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("export-collection")
                             .on_click(cx.listener(|this, _, _, cx| this.export_package_dialog(None, cx)))
                             .child("导出整个集合"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("open-another-collection")
                             .on_click(cx.listener(|this, _, _, cx| this.choose_collection_folder(cx)))
                             .child("打开其他集合…"))
@@ -15446,59 +15437,60 @@ impl Reviewer {
                             .unwrap_or_else(|| path.display().to_string());
                         div().flex().items_center().gap_3().px_3().py_2().rounded_md().bg(rgb(palette.tile))
                             .child(format!("切换到“{name}”并重启 anki-gpui？未保存的笔记字段编辑会丢失。"))
-                            .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("confirm-switch-collection")
+                            .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-switch-collection")
                                 .on_click(cx.listener(|this, _, _, cx| this.switch_collection_folder(cx)))
                                 .child("切换集合"))
                             .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-switch-collection")
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_collection_folder_switch(cx)))
                                 .child("取消")).into_any_element()
                     } else { div().into_any_element() })
-                    .child(div().flex().items_center().gap_2()
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                    .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("集合维护"))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("check-media")
                             .on_click(cx.listener(|this, _, _, cx| this.run_collection_maintenance(0, cx)))
                             .child("检查媒体"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(if self.latex_render_cancel.is_some() { 0xe5534b } else { palette.muted })).id("render-all-latex")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(cancel) = &this.latex_render_cancel { cancel.store(true, Ordering::Relaxed); cx.notify(); }
                                 else { this.run_collection_maintenance(3, cx); }
                             }))
                             .child(if self.latex_render_cancel.is_some() { "取消 LaTeX 渲染" } else { "渲染全部 LaTeX" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("open-media-folder")
                             .on_click(cx.listener(|this, _, _, cx| this.open_media_folder(cx)))
                             .child("打开媒体文件夹"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("check-database")
                             .on_click(cx.listener(|this, _, _, cx| this.run_collection_maintenance(1, cx)))
                             .child("检查数据库"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("find-empty-cards")
                             .on_click(cx.listener(|this, _, _, cx| this.run_collection_maintenance(2, cx)))
                             .child("查找空卡片"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("clear-unused-tags")
                             .on_click(cx.listener(|this, _, _, cx| this.clear_unused_tags(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "清理未使用标签" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("collection-stats")
                             .on_click(cx.listener(|this, _, _, cx| this.load_collection_stats(cx)))
                             .child(if self.new_deck_busy { "统计中…" } else { "统计" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("create-collection-backup")
                             .on_click(cx.listener(|this, _, _, cx| this.create_collection_backup(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "立即备份" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("restore-collection-backup")
                             .on_click(cx.listener(|this, _, _, cx| this.choose_collection_backup(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "从备份恢复" })))
-                    .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                    .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.accent)).id("open-deck-options")
                         .on_click(cx.listener(|this, _, _, cx| this.open_deck_options(cx)))
                         .child(if self.new_deck_busy { "加载中…" } else { "调度预设选项" }))
                     .child(deck_options_panel)
-                    .child(div().flex().items_center().gap_2()
+                    .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.bg))
                             .border_1().border_color(rgb(if self.sync_input_active == 1 { palette.accent } else { palette.border }))
                             .cursor_text().id("sync-username")
@@ -15514,7 +15506,7 @@ impl Reviewer {
                             .cursor_text().id("sync-endpoint")
                             .on_click(cx.listener(|this, _, _, cx| { this.sync_input_active = 3; this.new_deck_name_active = false; cx.notify(); }))
                             .child(if self.sync_endpoint.is_empty() { "服务器地址（可选）".into() } else { self.sync_endpoint.clone() }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("sync-collection")
                             .on_click(cx.listener(|this, _, _, cx| this.start_sync(cx)))
                             .child(if self.new_deck_busy { "同步中…" } else { "登录并同步" })))
@@ -15522,7 +15514,7 @@ impl Reviewer {
                         div().flex().items_center().justify_between().px_3().py_2().rounded_md().bg(rgb(palette.bg))
                             .text_size(px(11.)).text_color(rgb(palette.muted))
                             .child(progress.clone())
-                            .child(if self.sync_active { div().cursor_pointer().text_color(rgb(0xe5534b)).id("abort-sync")
+                            .child(if self.sync_active { div().cursor_pointer().text_color(rgb(palette.danger)).id("abort-sync")
                                 .on_click(cx.listener(|this, _, _, cx| this.abort_collection_sync(cx)))
                                 .child("取消同步").into_any_element() } else { div().into_any_element() }).into_any_element()
                     } else { div().into_any_element() })
@@ -15539,38 +15531,38 @@ impl Reviewer {
                                 .on_click(cx.listener(|this, _, _, cx| { this.pending_full_sync = None; cx.notify(); }))
                                 .child("取消")).into_any_element()
                     } else { div().into_any_element() })
-                    .child(div().flex().items_center().gap_2()
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("export-notes-csv")
                             .on_click(cx.listener(|this, _, _, cx| this.export_csv_dialog(Some(this.deck_id.unwrap_or(1)), false, cx)))
                             .child("导出牌组笔记 CSV"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("export-cards-csv")
                             .on_click(cx.listener(|this, _, _, cx| this.export_csv_dialog(Some(this.deck_id.unwrap_or(1)), true, cx)))
                             .child("导出牌组卡片 CSV"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("export-collection-notes-csv")
                             .on_click(cx.listener(|this, _, _, cx| this.export_csv_dialog(None, false, cx)))
                             .child("导出整个集合笔记 CSV"))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("export-collection-cards-csv")
                             .on_click(cx.listener(|this, _, _, cx| this.export_csv_dialog(None, true, cx)))
                             .child("导出整个集合卡片 CSV")))
-                    .child(div().flex().items_center().gap_2()
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("import-csv")
                             .on_click(cx.listener(|this, _, _, cx| this.choose_csv_import(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "导入 CSV" }))
-                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("import-anki-json")
                             .on_click(cx.listener(|this, _, _, cx| this.import_json_file_dialog(cx)))
                             .child(if self.new_deck_busy { "处理中…" } else { "导入 .anki-json" }))
                         .when(self.pending_csv_import.is_some(), |this| this
-                            .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                            .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                                 .text_color(rgb(palette.accent)).id("confirm-import-csv")
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm_csv_import(cx)))
                                 .child(if self.new_deck_busy { "导入中…" } else { "确认导入" }))
-                            .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                            .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                                 .text_color(rgb(palette.muted)).id("cancel-import-csv")
                                 .on_click(cx.listener(|this, _, _, cx| { this.pending_csv_import = None; this.maintenance_report = None; cx.notify(); }))
                                 .child("取消导入"))))
@@ -15587,14 +15579,14 @@ impl Reviewer {
                                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-restore-backup")
                                     .on_click(cx.listener(|this, _, _, cx| this.cancel_collection_backup_restore(cx)))
                                     .child("取消"))
-                                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("confirm-restore-backup")
+                                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-restore-backup")
                                     .on_click(cx.listener(|this, _, _, cx| this.restore_collection_backup(cx)))
                                     .child(if self.new_deck_busy { "恢复中…" } else { "确认恢复" }))).into_any_element()
                     } else { div().into_any_element() })
                     .child(if !self.empty_card_ids.is_empty() {
                         div().flex().items_center().gap_3().px_3().py_2().rounded_md().bg(rgb(palette.tile))
                             .child(format!("扫描到 {} 张空卡。删除可能使没有剩余卡片的笔记一并被移除。", self.empty_card_ids.len()))
-                            .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("remove-empty-cards")
+                            .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("remove-empty-cards")
                                 .on_click(cx.listener(|this, _, _, cx| { this.confirm_remove_empty_cards = true; cx.notify(); }))
                                 .child("删除空卡")).into_any_element()
                     } else { div().into_any_element() })
@@ -15604,12 +15596,12 @@ impl Reviewer {
                             .child(div().cursor_pointer().text_color(rgb(if self.keep_notes_when_removing_empty_cards { palette.accent } else { palette.text }))
                                 .id("keep-notes-when-removing-empty-cards")
                                 .on_click(cx.listener(|this, _, _, cx| { this.keep_notes_when_removing_empty_cards = !this.keep_notes_when_removing_empty_cards; cx.notify(); }))
-                                .child(format!("{} 保留笔记（若笔记的卡片全部为空，则留下一张卡）", if self.keep_notes_when_removing_empty_cards { "☑" } else { "☐" })))
+                                .child(format!("{} 保留笔记（若笔记的卡片全部为空，则留下一张卡）", if self.keep_notes_when_removing_empty_cards { "■" } else { "□" })))
                             .child(div().flex().items_center().justify_end().gap_3()
                                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-remove-empty-cards")
                                     .on_click(cx.listener(|this, _, _, cx| { this.confirm_remove_empty_cards = false; cx.notify(); }))
                                     .child("取消"))
-                                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("confirm-remove-empty-cards")
+                                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-remove-empty-cards")
                                     .on_click(cx.listener(|this, _, _, cx| this.remove_scanned_empty_cards(cx)))
                                     .child(if self.new_deck_busy { "删除中…" } else { "确认删除" }))).into_any_element()
                     } else { div().into_any_element() })
@@ -15638,24 +15630,24 @@ impl Reviewer {
                     } else { div().into_any_element() })
                     .child(if !self.unused_media_files.is_empty() || self.media_trash_available {
                         div().flex().flex_col().gap_2()
-                            .child(div().flex().items_center().gap_2()
+                            .child(div().flex().flex_wrap().items_center().gap_2()
                                 .child(if self.unused_media_files.is_empty() { div().into_any_element() } else {
                                     div().cursor_pointer().text_color(rgb(palette.accent)).id("toggle-unused-media-details")
                                         .on_click(cx.listener(|this, _, _, cx| { this.show_unused_media_details = !this.show_unused_media_details; cx.notify(); }))
                                         .child(format!("{} 个未使用媒体文件 {}", self.unused_media_files.len(), if self.show_unused_media_details { "（隐藏列表）" } else { "（查看列表）" })).into_any_element()
                                 })
                                 .child(if self.unused_media_files.is_empty() { div().into_any_element() } else {
-                                    div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                                    div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                                         .text_color(rgb(palette.accent)).id("trash-unused-media")
                                         .on_click(cx.listener(|this, _, _, cx| this.apply_media_trash_action(0, cx)))
                                         .child(format!("移入垃圾箱（{}）", self.selected_unused_media_files.len())).into_any_element()
                                 })
-                                .child(if self.media_trash_available { div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
+                                .child(if self.media_trash_available { div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                                     .text_color(rgb(palette.muted)).id("restore-media-trash")
                                     .on_click(cx.listener(|this, _, _, cx| this.apply_media_trash_action(1, cx)))
                                     .child("恢复媒体垃圾箱").into_any_element() } else { div().into_any_element() })
-                                .child(if self.media_trash_available { div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
-                                    .text_color(rgb(0xe5534b)).id("empty-media-trash")
+                                .child(if self.media_trash_available { div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
+                                    .text_color(rgb(palette.danger)).id("empty-media-trash")
                                     .on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_media_trash = true; cx.notify(); }))
                                     .child("清空垃圾箱").into_any_element() } else { div().into_any_element() }))
                             .child(if self.show_unused_media_details {
@@ -15678,7 +15670,7 @@ impl Reviewer {
                                                 }
                                                 cx.notify();
                                             }))
-                                            .child(format!("{}  {}", if selected { "☑" } else { "☐" }, file))
+                                            .child(format!("{}  {}", if selected { "■" } else { "□" }, file))
                                     }))
                                     .into_any_element()
                             } else { div().into_any_element() }).into_any_element()
@@ -15690,7 +15682,7 @@ impl Reviewer {
                                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-empty-media-trash")
                                     .on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_media_trash = false; cx.notify(); }))
                                     .child("取消"))
-                                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("confirm-empty-media-trash")
+                                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-empty-media-trash")
                                     .on_click(cx.listener(|this, _, _, cx| this.apply_media_trash_action(2, cx)))
                                     .child(if self.new_deck_busy { "清理中…" } else { "确认永久删除" }))).into_any_element()
                     } else { div().into_any_element() })
@@ -15710,11 +15702,10 @@ impl Reviewer {
                                 .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-remove-deck")
                                     .on_click(cx.listener(|this, _, _, cx| { this.confirm_remove_deck = false; cx.notify(); }))
                                     .child("取消"))
-                                .child(div().cursor_pointer().text_color(rgb(0xe5534b)).id("confirm-remove-deck")
+                                .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-remove-deck")
                                     .on_click(cx.listener(|this, _, _, cx| this.remove_selected_deck(cx)))
                                     .child(if self.new_deck_busy { "删除中…" } else { "确认删除" }))).into_any_element()
                     } else { div().into_any_element() })
-                    .child(list),
             )
             .into_any_element()
     }
@@ -16284,9 +16275,9 @@ impl Reviewer {
                 );
             }
             let auto_audio_label = if self.auto_play_audio {
-                "☑ 自动播放卡片音频"
+                "■ 自动播放卡片音频"
             } else {
-                "☐ 自动播放卡片音频"
+                "□ 自动播放卡片音频"
             };
             let audio_setting = div()
                 .px_3()
@@ -16297,7 +16288,7 @@ impl Reviewer {
                 .id("toggle-auto-audio")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_auto_play_audio(cx)))
                 .child(auto_audio_label);
-            let auto_advance_label = if self.auto_advance { "☑ 自动前进（使用牌组选项计时）" } else { "☐ 自动前进（使用牌组选项计时）" };
+            let auto_advance_label = if self.auto_advance { "■ 自动前进（使用牌组选项计时）" } else { "□ 自动前进（使用牌组选项计时）" };
             let auto_advance_setting = div()
                 .px_3()
                 .py_2()
@@ -16377,17 +16368,17 @@ impl Reviewer {
             .w_full()
             .flex()
             .justify_center()
-            .pb_5()
+            .pb(SPACE_L)
             .child(
                 div()
                     .w(px(720.))
                     .flex()
                     .flex_col()
-                    .rounded_lg()
+                    .rounded(RADIUS_L)
                     .bg(rgb(palette.surface))
                     .border_1()
-                    .border_color(rgb(palette.border))
-                    .shadow_lg()
+                    .border_color(rgb(palette.hairline))
+                    .shadow(shadow_floating(self.dark))
                     .child(meta)
                     .children(comparison)
                     .children(note_graph)
@@ -16749,7 +16740,7 @@ impl Render for Reviewer {
             .flex()
             .flex_col()
             .bg(rgb(palette.bg))
-            .font_family("Microsoft YaHei")
+            .font_family(FONT_SANS)
             .text_color(rgb(palette.text))
             .on_action(cx.listener(|this, _: &RevealAnswer, _window, cx| this.reveal(cx)))
             .on_action(cx.listener(|this, _: &SubmitTypeAnswer, _window, cx| this.submit_type_answer(cx)))
@@ -17177,7 +17168,18 @@ fn native_preference_toggle(
     div().flex().items_center().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
         .cursor_pointer().id(key)
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_native_preference(key, cx)))
-        .child(if value { "☑" } else { "☐" })
+        // 开关框：填充即选中（避免依赖字体的字形回退）
+        .child(
+            div()
+                .size(px(13.))
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(if value { palette.accent } else { palette.faint }))
+                .bg(rgb(if value { palette.accent } else { palette.card }))
+                .flex()
+                .items_center()
+                .justify_center(),
+        )
         .child(label.to_string())
         .into_any_element()
 }
@@ -17224,34 +17226,36 @@ fn message_panel(
     action: Option<&str>,
     cx: &mut Context<Reviewer>,
 ) -> AnyElement {
+    // 空状态 = 纯排版：无边框无底色，衬线主句 + 发丝线幽灵按钮。
+    // 大留白本身就是这个界面要表达的东西。
     let mut panel = div()
-        .max_w(px(520.))
-        .p_5()
+        .max_w(px(560.))
+        .px(px(40.))
+        .py(px(30.))
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_4()
         .items_center()
-        .rounded_lg()
-        .bg(rgb(palette.surface))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .text_size(px(13.))
-        .text_color(rgb(palette.muted))
+        .font_family(FONT_SERIF)
+        .text_size(px(15.))
+        .font_weight(FontWeight(400.))
+        .text_color(rgb(palette.text))
         .child(SharedString::from(message.to_string()));
     if let Some(action) = action {
         panel = panel.child(
             div()
                 .h(px(34.))
-                .px_4()
+                .px(px(22.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
-                .bg(rgb(palette.tile))
+                .rounded(RADIUS_M)
                 .border_1()
                 .border_color(rgb(palette.border))
                 .cursor_pointer()
-                .text_color(rgb(palette.text))
+                .hover(|style| style.bg(rgb(palette.tile)).border_color(rgb(palette.faint)))
+                .text_size(px(12.))
+                .text_color(rgb(palette.muted))
                 .id("review-retry")
                 .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
                 .child(action.to_string()),

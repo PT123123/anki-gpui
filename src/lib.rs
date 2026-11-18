@@ -5,4 +5,5 @@ pub mod collection;
 pub mod compile;
 pub mod ir;
 pub mod lansync;
+pub mod theme;
 pub mod ui;
