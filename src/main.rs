@@ -7,7 +7,10 @@ use std::sync::Arc;
 
 use anki_gpui::backend::Backend;
 use anki_gpui::compile::IrCompiler;
-use anki_gpui::ui::{RateAgain, RateEasy, RateGood, RateHard, RevealAnswer, Reviewer};
+use anki_gpui::ui::{
+    RateAgain, RateEasy, RateGood, RateHard, RevealAnswer, RevealCloze, Reviewer,
+    RedoReview, SubmitTypeAnswer, UndoReview,
+};
 use gpui::{
     px, size, AppContext, Application, AssetSource, Bounds, KeyBinding, Result, SharedString,
     TitlebarOptions, WindowBounds, WindowOptions,
@@ -52,6 +55,7 @@ fn main() {
 
     let dir = dir.unwrap_or_else(default_collection_dir);
     let media = dir.join("media");
+    let shortcuts = anki_gpui::ui::load_shortcut_settings(&dir.join("anki-gpui-settings.json"));
     println!("anki-gpui collection: {}", dir.display());
 
     let backend = match Backend::open(&dir, Path::new("collection.anki2")) {
@@ -69,14 +73,24 @@ fn main() {
     let compiler = Arc::new(IrCompiler::new(&dir, &media));
 
     Application::new().with_assets(MediaAssets).run(move |cx| {
-        cx.bind_keys([
-            KeyBinding::new("space", RevealAnswer, None),
-            KeyBinding::new("enter", RevealAnswer, None),
-            KeyBinding::new("1", RateAgain, None),
-            KeyBinding::new("2", RateHard, None),
-            KeyBinding::new("3", RateGood, None),
-            KeyBinding::new("4", RateEasy, None),
-        ]);
+        macro_rules! bind_shortcut {
+            ($keystroke:expr, $action:expr) => {{
+                let keystroke = $keystroke;
+            let keystroke = gpui::Keystroke::parse(keystroke)
+                .map(|_| keystroke)
+                .unwrap_or_else(|_| "space");
+                cx.bind_keys([KeyBinding::new(keystroke, $action, None)]);
+            }};
+        }
+        bind_shortcut!(shortcuts.reveal_answer.as_str(), RevealAnswer);
+        bind_shortcut!(shortcuts.submit_answer.as_str(), SubmitTypeAnswer);
+        bind_shortcut!(shortcuts.reveal_cloze.as_str(), RevealCloze);
+        bind_shortcut!(shortcuts.rate_again.as_str(), RateAgain);
+        bind_shortcut!(shortcuts.rate_hard.as_str(), RateHard);
+        bind_shortcut!(shortcuts.rate_good.as_str(), RateGood);
+        bind_shortcut!(shortcuts.rate_easy.as_str(), RateEasy);
+        bind_shortcut!(shortcuts.undo.as_str(), UndoReview);
+        bind_shortcut!(shortcuts.redo.as_str(), RedoReview);
 
         let bounds = Bounds::centered(None, size(px(1180.), px(900.)), cx);
         let backend = backend.clone();
@@ -107,6 +121,9 @@ fn default_collection_dir() -> PathBuf {
     }
     if let Some(dir) = std::env::var_os("ANKI_QT_COL_DIR") {
         return PathBuf::from(dir);
+    }
+    if let Some(dir) = anki_gpui::collection::remembered_collection_dir() {
+        return dir;
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         return PathBuf::from(appdata).join("anki-qt").join("anki-qt");

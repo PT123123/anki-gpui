@@ -122,6 +122,25 @@ impl IrCompiler {
         }
         Ok(out)
     }
+
+    /// Remove cached IR and compiler bundles after replacing the collection.
+    pub fn clear_cache(&self) -> Result<(), String> {
+        let root = self.cache_dir.parent().ok_or_else(|| "Card IR 缓存路径缺少集合根目录".to_string())?;
+        let canonical_root = fs::canonicalize(root)
+            .map_err(|error| format!("读取集合根目录失败 {}：{error}", root.display()))?;
+        for path in [self.cache_dir.join("cards"), self.work_dir.clone()] {
+            if path.exists() {
+                let canonical_path = fs::canonicalize(&path)
+                    .map_err(|error| format!("解析 Card IR 缓存路径失败 {}：{error}", path.display()))?;
+                if canonical_path == canonical_root || !canonical_path.starts_with(&canonical_root) {
+                    return Err(format!("拒绝清理集合目录以外的缓存路径：{}", canonical_path.display()));
+                }
+                fs::remove_dir_all(&path)
+                    .map_err(|error| format!("清理集合替换前的 Card IR 缓存失败 {}：{error}", path.display()))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn write(path: &Path, contents: &str) -> Result<(), String> {
