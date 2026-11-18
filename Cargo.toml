@@ -28,6 +28,9 @@ hex = "0.4"
 socket2 = "0.5"
 if-addrs = "0.13"
 chrono = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 rfd = "0.15"
 rodio = { version = "0.20", default-features = false, features = ["symphonia-all", "symphonia-aiff"] }

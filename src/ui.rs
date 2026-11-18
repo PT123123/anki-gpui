@@ -515,6 +515,8 @@ pub struct Reviewer {
     reviewer_card_info_card_id: Option<i64>,
     reviewer_card_info: Option<(i64, anki_proto::stats::CardStatsResponse)>,
     reviewer_card_info_loading: bool,
+    /// 复习底栏的当前卡信息行（qt B13 reviewCardInfo 对齐）：随卡片加载。
+    reviewer_bottom_stats: Option<anki_proto::stats::CardStatsResponse>,
     showing_answer: bool,
     waiting_for_audio: bool,
     question_audio_played: bool,
@@ -955,6 +957,7 @@ impl Reviewer {
             reviewer_card_info_card_id: None,
             reviewer_card_info: None,
             reviewer_card_info_loading: false,
+            reviewer_bottom_stats: None,
             showing_answer: false,
             waiting_for_audio: false,
             question_audio_played: false,
@@ -1477,6 +1480,7 @@ impl Reviewer {
         self.ir = None;
         self.ir_unsupported.clear();
         self.card_fallback = None;
+        self.reviewer_bottom_stats = None;
         self.rating_intervals.clear();
         self.showing_answer = false;
         self.waiting_for_audio = false;
@@ -1523,7 +1527,8 @@ impl Reviewer {
                                 .transpose()?;
                             let marked = backend.note_is_marked(note_id)?;
                             let intervals = backend.next_review_intervals(card_id).unwrap_or_default();
-                            Ok::<_, String>((Some(document), None, typed, marked, intervals))
+                            let basics = backend.card_stats(card_id).ok();
+                            Ok::<_, String>((Some(document), None, typed, marked, intervals, basics))
                         }
                         Err(compile_error) => {
                             let fallback = CardFallback {
@@ -1533,7 +1538,8 @@ impl Reviewer {
                             };
                             let marked = backend.note_is_marked(note_id)?;
                             let intervals = backend.next_review_intervals(card_id).unwrap_or_default();
-                            Ok((None, Some(fallback), None, marked, intervals))
+                            let basics = backend.card_stats(card_id).ok();
+                            Ok((None, Some(fallback), None, marked, intervals, basics))
                         }
                     }
                 })
@@ -1541,12 +1547,13 @@ impl Reviewer {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok((document, fallback, type_answer, marked, intervals)) => {
+                    Ok((document, fallback, type_answer, marked, intervals, basics)) => {
                         this.ir_unsupported = document
                             .as_ref()
                             .map(|document| document.unsupported.clone())
                             .unwrap_or_default();
                         this.card_fallback = fallback;
+                        this.reviewer_bottom_stats = basics;
                         if let Some(document) = &document {
                             this.load_fonts(document, cx);
                         }
@@ -16385,6 +16392,26 @@ impl Reviewer {
                     .children(comparison)
                     .children(note_graph)
                     .children(card_menu)
+                    .children(self.reviewer_bottom_stats.as_ref().map(|stats| {
+                        // qt B13 reviewCardInfo 标签：当前卡间隔/难易度/次数
+                        let text = if stats.reviews == 0 {
+                            "新卡".to_string()
+                        } else {
+                            format!(
+                                "间隔 {} 天　难度 {:.0}%　复习 {}　遗忘 {}",
+                                stats.interval,
+                                stats.ease as f32 / 10.0,
+                                stats.reviews,
+                                stats.lapses
+                            )
+                        };
+                        div()
+                            .px_4()
+                            .pb_1()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.muted))
+                            .child(text)
+                    }))
                     .child(actions),
             )
             .into_any_element()

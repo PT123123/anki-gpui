@@ -30,7 +30,42 @@ impl AssetSource for MediaAssets {
     }
 }
 
+/// 单实例互斥（qt 侧一直是缺口，主程序补上）：命名互斥体活到进程退出。
+/// 创建失败就放行——锁不工作不该拦着用户复习。
+#[cfg(windows)]
+fn acquire_single_instance_lock() -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    unsafe {
+        let name: Vec<u16> = "Global\\anki-gpui-single-instance\0".encode_utf16().collect();
+        let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
+        if handle.is_null() {
+            return true;
+        }
+        // 句柄故意不关：进程活着锁才有效，进程退出由系统回收。
+        GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+#[cfg(windows)]
+fn notify_already_running() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MessageBoxW};
+    let title: Vec<u16> = "anki-gpui\0".encode_utf16().collect();
+    let text: Vec<u16> = "anki-gpui 已经在运行了。\0".encode_utf16().collect();
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONINFORMATION);
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    if !acquire_single_instance_lock() {
+        eprintln!("anki-gpui 已经在运行了。");
+        notify_already_running();
+        std::process::exit(0);
+    }
+
     let mut deck_id: Option<i64> = None;
     let mut dir: Option<PathBuf> = None;
     let args: Vec<String> = std::env::args().skip(1).collect();
