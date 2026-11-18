@@ -16,7 +16,7 @@ use gpui::{
     Animation, AnimationExt as _, ease_out_quint,
     div, img, px, relative, rgb, rgba, svg, AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, FocusHandle, FontWeight,
     Entity, Hsla, InputHandler, KeyDownEvent, KeyUpEvent, ObjectFit, Pixels, Point, Rgba, SharedString,
-    StyledImage, UTF16Selection, Window, WindowAppearance, HighlightStyle, InteractiveText, PathBuilder,
+    StyledImage, UTF16Selection, Window, HighlightStyle, InteractiveText, PathBuilder,
     MouseButton, ScrollWheelEvent, StyledText,
 };
 
@@ -358,7 +358,7 @@ gpui::actions!(
 // 设计系统见 src/theme.rs：高级灰 × 香槟金 × 深墨绿 × 午夜蓝。
 // 旧角色名全部保留，全应用换肤即时生效。
 use crate::theme::{
-    shadow_floating, shadow_subtle, RADIUS_L, RADIUS_M, SPACE_L, SPACE_M, SPACE_S, SPACE_XL,
+    shadow_floating, RADIUS_L, RADIUS_M, SPACE_L,
     FONT_SANS, FONT_SERIF, Palette,
 };
 
@@ -1235,6 +1235,15 @@ impl Reviewer {
         this.lansync_enabled = settings.lansync_enabled;
         this.start_lansync(settings.lansync_enabled);
         this.reload(cx);
+        // 设计 QA 直达入口：ANKI_GPUI_START_VIEW=addnote|stats
+        match std::env::var("ANKI_GPUI_START_VIEW").as_deref() {
+            Ok("addnote") => this.open_add_note(cx),
+            Ok("stats") => {
+                this.show_deck_picker = true;
+                this.load_collection_stats(cx);
+            }
+            _ => {}
+        }
         this.start_ticker(cx);
         this
     }
@@ -1500,10 +1509,17 @@ impl Reviewer {
                             Ok::<_, String>((Some(document), None, typed, marked, intervals, basics))
                         }
                         Err(compile_error) => {
+                            // 界面上只露一句话：整段诊断 JSON 对用户没有意义
+                            let reason = if compile_error.contains("unsupported") {
+                                "此卡包含渲染器不支持的交互效果".to_string()
+                            } else {
+                                let first_line = compile_error.lines().next().unwrap_or("").to_string();
+                                first_line.chars().take(80).collect()
+                            };
                             let fallback = CardFallback {
                                 question: html_to_text(&rendered.question),
                                 answer: html_to_text(&rendered.answer),
-                                reason: compile_error,
+                                reason,
                             };
                             let marked = backend.note_is_marked(note_id)?;
                             let intervals = backend.next_review_intervals(card_id).unwrap_or_default();
@@ -1536,6 +1552,9 @@ impl Reviewer {
                         this.note_marked = marked;
                         this.rating_intervals = intervals;
                         this.question_started = Some(Instant::now());
+                        if std::env::var("ANKI_GPUI_START_ANSWER").as_deref() == Ok("1") {
+                            this.reveal(cx);
+                        }
                         let wait_for_audio = this.current_deck_config()
                             .and_then(|config| config.config)
                             .is_some_and(|config| config.wait_for_audio);
@@ -9864,7 +9883,7 @@ impl Reviewer {
                         .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("find-duplicates-for-note")
                             .on_click(cx.listener(|this, _, _, cx| this.search_for_duplicate_note(cx)))
                             .child(if self.browser_bulk_busy { "搜索中…".to_string() } else { "查找同类型重复首字段".to_string() })))
-                    .child(div().flex().items_center().gap_2()
+                    .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                             .text_size(px(11.)).text_color(rgb(palette.muted))
                             .child(if note.tags.is_empty() { "标签：无".to_string() } else { format!("标签：{}", note.tags.join(" ")) }))
@@ -10100,7 +10119,7 @@ impl Reviewer {
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("cancel-change-notetype")
                         .on_click(cx.listener(|this, _, _, cx| { this.browser_change_notetype_info = None; cx.notify(); }))
                         .child("取消")))
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("change-notetype-previous")
                         .on_click(cx.listener(|this, _, _, cx| this.cycle_browser_change_notetype(-1, cx))).child("‹"))
                     .child(div().text_color(rgb(palette.text)).child(target_name.to_string()))
@@ -10140,11 +10159,11 @@ impl Reviewer {
                 .child(div().flex().items_center().justify_between()
                     .child(div().flex().items_center().gap_3()
                         .child(div().text_size(px(18.)).font_weight(FontWeight(600.)).child("浏览器"))
-                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("browser-toggle-card-mode")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_browser_card_mode(cx)))
                             .child(if self.browser_card_mode { "切换到笔记模式" } else { "切换到卡片模式" }))
-                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                        .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("browser-toggle-columns")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_browser_columns = !this.show_browser_columns;
@@ -10209,7 +10228,7 @@ impl Reviewer {
                 .child(if self.show_browser_notetype_filters {
                     let filters = self.browser_notetypes.iter().map(|(id, name)| {
                         let filter_name = name.clone();
-                        div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                        div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id(("browser-filter-notetype", *id as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.append_browser_notetype_filter(filter_name.clone(), cx)))
                             .child(name.clone())
@@ -10228,7 +10247,7 @@ impl Reviewer {
                     .child(if self.browser_card_templates_loading { "模板加载中…" } else { "按模板序号添加原生 card: 条件" }))
                 .child(if self.show_browser_card_template_filters {
                     let filters = self.browser_card_template_ordinals.iter().copied().map(|ordinal| {
-                        div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                        div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id(("browser-filter-card-template", ordinal as u64))
                             .on_click(cx.listener(move |this, _, _, cx| this.append_browser_card_template_filter(ordinal, cx)))
                             .child(format!("卡片模板 {}", ordinal + 1))
@@ -10440,7 +10459,7 @@ impl Reviewer {
                             .on_click(cx.listener(move |this, _, _, cx| { this.browser_rated_rating = index as u8; cx.notify(); }))
                             .child(*label)
                     }))
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.accent)).id("browser-apply-rated-filter")
                         .on_click(cx.listener(|this, _, _, cx| this.append_browser_rated_filter(cx)))
                         .child("添加条件并搜索")))
@@ -10461,7 +10480,7 @@ impl Reviewer {
                             .on_click(cx.listener(move |this, _, _, cx| { this.browser_activity_mode = index as u8; cx.notify(); }))
                             .child(*label)
                     }))
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.accent)).id("browser-apply-activity-filter")
                         .on_click(cx.listener(|this, _, _, cx| this.append_browser_activity_filter(cx)))
                         .child("添加条件并搜索")))
@@ -10472,7 +10491,7 @@ impl Reviewer {
                         .cursor_text().id("browser-due-day-offset")
                         .on_click(cx.listener(|this, _, _, cx| { this.browser_due_day_input_active = true; cx.notify(); }))
                         .child(self.browser_due_day_input.clone()))
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.accent)).id("browser-apply-due-day-filter")
                         .on_click(cx.listener(|this, _, _, cx| this.append_browser_due_day_filter(cx)))
                         .child("添加条件并搜索")))
@@ -10484,7 +10503,7 @@ impl Reviewer {
                         .on_click(cx.listener(|this, _, _, cx| { this.browser_due_within_days_input_active = true; cx.notify(); }))
                         .child(self.browser_due_within_days_input.clone()))
                     .child("天（含已到期）")
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.accent)).id("browser-apply-due-within-filter")
                         .on_click(cx.listener(|this, _, _, cx| this.append_browser_due_within_days_filter(cx)))
                         .child("添加条件并搜索")))
@@ -10637,7 +10656,7 @@ impl Reviewer {
                                 .on_click(cx.listener(|this, _, _, cx| this.reschedule_selected_as_new(cx)))
                                 .child(if self.browser_bulk_busy { "处理中…" } else { "确认忘记卡片" }))).into_any_element()
                 } else { div().into_any_element() })
-                .child(div().flex().items_center().gap_2()
+                .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.browser_tag_input_active { palette.accent } else { palette.border }))
                         .cursor_text().id("browser-tag-input")
@@ -10653,7 +10672,7 @@ impl Reviewer {
                     div().flex().flex_wrap().items_center().gap_2().px_2().py_1().rounded_md().bg(rgb(palette.surface))
                         .children(self.browser_tag_suggestions.iter().cloned().map(|tag| {
                             let selected_tag = tag.clone();
-                            div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile)).text_color(rgb(palette.accent))
+                            div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile))).text_color(rgb(palette.accent))
                                 .id(SharedString::from(format!("browser-tag-suggestion-{tag}")))
                                 .on_click(cx.listener(move |this, _, _, cx| this.apply_browser_tag_suggestion(&selected_tag, cx)))
                                 .child(tag)
@@ -10981,7 +11000,7 @@ impl Reviewer {
             body = body.child(div().flex().flex_wrap().items_center().gap_2().px_2().py_1().rounded_md().bg(rgb(palette.surface))
                 .children(self.add_note_tag_suggestions.iter().cloned().map(|tag| {
                     let selected_tag = tag.clone();
-                    div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile)).text_color(rgb(palette.accent))
+                    div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile))).text_color(rgb(palette.accent))
                         .id(SharedString::from(format!("tag-suggestion-{tag}")))
                         .on_click(cx.listener(move |this, _, _, cx| this.apply_add_note_tag_suggestion(&selected_tag, cx)))
                         .child(tag)
@@ -14252,7 +14271,7 @@ impl Reviewer {
                 Some(server) => format!("AnkiConnect 本地 API（127.0.0.1:{}）", server.port()),
                 None => "AnkiConnect 本地 API".to_string(),
             })
-            .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+            .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                 .id("toggle-ankiconnect")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_ankiconnect(cx)))
                 .child(if self.ankiconnect_enabled { "■ 开启" } else { "□ 关闭" })));
@@ -14269,18 +14288,18 @@ impl Reviewer {
                         .cursor_text().id("ankiconnect-port-input")
                         .on_click(cx.listener(|_, _, _, cx| cx.notify()))
                         .child(if self.ankiconnect_port_input.is_empty() { "1024–65535".to_string() } else { self.ankiconnect_port_input.clone() }))
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile)).text_color(rgb(palette.accent))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile))).text_color(rgb(palette.accent))
                         .id("ankiconnect-port-save")
                         .on_click(cx.listener(|this, _, _, cx| this.save_ankiconnect_port(cx)))
                         .child("保存"))
-                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile)).text_color(rgb(palette.muted))
+                    .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile))).text_color(rgb(palette.muted))
                         .id("ankiconnect-port-cancel")
                         .on_click(cx.listener(|this, _, _, cx| { this.ankiconnect_port_editing = false; cx.notify(); }))
                         .child("取消"))));
         } else {
             rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
                 .child("AnkiConnect 端口")
-                .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                     .id("ankiconnect-port-edit")
                     .on_click(cx.listener(|this, _, _, cx| this.begin_ankiconnect_port_edit(cx)))
                     .child(ankiconnect_port)));
@@ -14293,7 +14312,7 @@ impl Reviewer {
                 Some(node) => format!("局域网同步（apkg 双向，本机端口 {}）", node.port()),
                 None => "局域网同步（apkg 双向）".to_string(),
             })
-            .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+            .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                 .id("toggle-lansync")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync(cx)))
                 .child(if self.lansync_enabled { "■ 开启" } else { "□ 关闭" })));
@@ -14305,7 +14324,7 @@ impl Reviewer {
         rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.muted))
             .child("点击快捷键后按下新的组合键；配置保存在本应用设置中并立即生效。"));        rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
             .child("答案面按空格键评分（默认 Good）")
-            .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+            .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                 .id("toggle-spacebar-rates-card")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_spacebar_rates_card(cx)))
                 .child(if self.spacebar_rates_card { "■ 开启" } else { "□ 关闭" })));
@@ -16094,12 +16113,12 @@ impl Reviewer {
                         .items_center()
                         .justify_center()
                         .gap_2()
-                        .rounded_md()
-                        .bg(rgb(palette.tile))
+                        .rounded(RADIUS_M)
+                        .bg(rgb(palette.card))
                         .border_1()
-                        .border_color(rgb(palette.border))
+                        .border_color(rgb(palette.hairline))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.border)))
+                        .hover(|style| style.bg(rgb(palette.tile)).border_color(rgb(palette.faint)))
                         .id(ids[index])
                         .on_click(cx.listener(move |this, _, _, cx| this.rate(rating, cx)))
                         .child(
@@ -16126,10 +16145,10 @@ impl Reviewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_md()
+                        .rounded(RADIUS_M)
                         .bg(rgb(palette.accent))
                         .cursor_pointer()
-                        .hover(|style| style.opacity(0.92))
+                        .hover(|style| style.bg(rgb(palette.accent_hover)))
                         .text_size(px(14.))
                         .font_weight(FontWeight(600.))
                         .text_color(rgb(palette.on_accent))
@@ -16714,10 +16733,8 @@ impl InputHandler for TypeAnswerInputHandler {
 
 impl Render for Reviewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        // 只保留暗色主题（产品决策）：界面与卡面变体一律走暗色。
+        self.dark = true;
         if !self.focus_requested {
             self.focus_requested = true;
             window.focus(&self.focus);
