@@ -204,13 +204,20 @@ impl LanSyncNode {
                 let mut announce = peer_info_object(&inner.own_peer_info(now_secs()));
                 announce.insert("autopair".into(), json!(true));
                 let discovery_inner = inner.clone();
-                Some(LanDiscovery::start_on(
+                match LanDiscovery::start_on(
                     udp_port,
                     announce,
                     move |peer, source_ip, protocol| {
                         discovery_inner.peer_discovered(peer, source_ip, protocol)
                     },
-                )?)
+                ) {
+                    Ok(discovery) => Some(discovery),
+                    // 发现起不来：把已起的 HTTP 面也停掉再报错，别泄漏 accept 线程
+                    Err(error) => {
+                        server.stop();
+                        return Err(error);
+                    }
+                }
             }
             None => None,
         };
@@ -714,6 +721,11 @@ fn ensure_ticket(node: &Arc<NodeInner>, state: &mut NodeState, now: i64) {
 }
 
 fn format_secs_hhmmss(secs: i64) -> String {
+    format_hhmmss(secs)
+}
+
+/// 供状态面板复用的 HH:MM:SS 展示格式。
+pub fn format_hhmmss(secs: i64) -> String {
     let secs_of_day = secs.rem_euclid(86400);
     format!(
         "{:02}:{:02}:{:02}",

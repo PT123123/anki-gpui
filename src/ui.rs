@@ -360,6 +360,11 @@ pub struct Reviewer {
     ankiconnect_error: Option<String>,
     ankiconnect_port_editing: bool,
     ankiconnect_port_input: String,
+    lansync: Option<Arc<crate::lansync::node::LanSyncNode>>,
+    lansync_enabled: bool,
+    lansync_start_error: Option<String>,
+    show_lansync: bool,
+    lansync_selected_peer: Option<String>,
     pending_csv_import: Option<(PathBuf, anki_proto::import_export::CsvMetadata)>,
     deck_id: Option<i64>,
     cards: Vec<QueuedCard>,
@@ -788,6 +793,11 @@ impl Reviewer {
             ankiconnect_error: None,
             ankiconnect_port_editing: false,
             ankiconnect_port_input: String::new(),
+            lansync: None,
+            lansync_enabled: false,
+            lansync_start_error: None,
+            show_lansync: false,
+            lansync_selected_peer: None,
             pending_csv_import: None,
             deck_id,
             cards: Vec::new(),
@@ -1102,6 +1112,8 @@ impl Reviewer {
         }).detach();
         this.ankiconnect_enabled = settings.ankiconnect_enabled;
         this.start_ankiconnect(settings.ankiconnect_enabled, settings.ankiconnect_port);
+        this.lansync_enabled = settings.lansync_enabled;
+        this.start_lansync(settings.lansync_enabled);
         this.reload(cx);
         this.start_ticker(cx);
         this
@@ -1128,6 +1140,33 @@ impl Reviewer {
         }
     }
 
+    /// Start or stop the LAN sync node (identity/trust/pair state live in the
+    /// collection directory, same as anki-qt). Startup failures (port taken,
+    /// trust store corrupt) surface in the LAN sync panel, not fatal.
+    fn start_lansync(&mut self, enabled: bool) {
+        if let Some(node) = &self.lansync {
+            node.stop();
+            self.lansync = None;
+        }
+        self.lansync_start_error = None;
+        if !enabled {
+            return;
+        }
+        let Some(data_dir) = self.settings_path.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        match crate::lansync::node::LanSyncNode::start(
+            self.backend.clone(),
+            &data_dir,
+            5600,
+            Some(crate::lansync::discovery::UDP_PORT),
+            true,
+        ) {
+            Ok(node) => self.lansync = Some(node),
+            Err(error) => self.lansync_start_error = Some(error),
+        }
+    }
+
     fn start_ticker(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -1138,6 +1177,10 @@ impl Reviewer {
                     cx.notify();
                 }
                 if this.question_started.is_some() && !this.showing_answer {
+                    cx.notify();
+                }
+                if this.show_lansync {
+                    // 状态面板要活的进度/在线标记
                     cx.notify();
                 }
                 (
@@ -1190,6 +1233,11 @@ impl Reviewer {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        // 数据可能刚变过——与 anki-qt 的 MainWindow::refresh 同语义：任何变更
+        // 都值得一次 LAN sync 轮次（节点侧有 5s 去抖 + 15s 最小间隔兜底）。
+        if let Some(node) = &self.lansync {
+            node.note_local_write();
+        }
         if let Some(deck_id) = self.deck_id {
             if let Err(error) = self.backend.set_current_deck(deck_id) {
                 self.error = Some(error);
@@ -11386,6 +11434,199 @@ impl Reviewer {
         cx.notify();
     }
 
+    fn toggle_lansync(&mut self, cx: &mut Context<Self>) {
+        self.lansync_enabled = !self.lansync_enabled;
+        self.start_lansync(self.lansync_enabled);
+        self.save_reviewer_settings();
+        cx.notify();
+    }
+
+    fn toggle_lansync_panel(&mut self, cx: &mut Context<Self>) {
+        self.show_lansync = !self.show_lansync;
+        self.lansync_selected_peer = None;
+        cx.notify();
+    }
+
+    fn unpair_lansync_peer(&mut self, cx: &mut Context<Self>) {
+        if let Some(peer_id) = self.lansync_selected_peer.take() {
+            if let Some(node) = &self.lansync {
+                node.unpair(&peer_id);
+            }
+        }
+        cx.notify();
+    }
+
+    /// LAN sync 状态面板（对齐 anki-qt lansync_ui：状态行 + 设备列表 + 日志尾部
+    /// + 解除配对；没有配对码/二维码/档位，零配置设计）。
+    fn lansync_panel(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut panel = div()
+            .flex_1()
+            .w_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_size(px(12.))
+            .font_family("Microsoft YaHei")
+            .text_color(rgb(palette.text))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(18.)).font_weight(FontWeight(600.)).child("局域网同步"))
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(palette.tile)))
+                            .id("close-lansync")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync_panel(cx)))
+                            .child("关闭"),
+                    ),
+            );
+
+        match (&self.lansync, &self.lansync_start_error) {
+            (Some(node), _) => {
+                panel = panel.child(
+                    div()
+                        .text_color(rgb(palette.muted))
+                        .child(format!(
+                            "已开启：自动发现、自动配对…（本机 {}，端口 {}）",
+                            node.device_id(),
+                            node.port()
+                        ))
+                        .child(div().text_size(px(10.)).child("apkg 模式：整库双向累积合并，删除不传播。")),
+                );
+                if let Some(progress) = node.progress_text() {
+                    panel = panel.child(
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(rgb(palette.surface))
+                            .text_color(rgb(palette.accent))
+                            .child(progress),
+                    );
+                }
+                // ---- 设备列表 ----
+                let views = node.peer_views();
+                let mut device_list = div().flex().flex_col().gap_1();
+                if views.is_empty() {
+                    device_list = device_list.child(
+                        div()
+                            .text_color(rgb(palette.muted))
+                            .child("尚未发现设备。两端在同一局域网内打开即可互相看到并自动配对。"),
+                    );
+                }
+                for (view_index, view) in views.into_iter().enumerate() {
+                    let selected = self.lansync_selected_peer.as_deref() == Some(view.id.as_str());
+                    let status = if view.paired {
+                        format!("已配对·{}", if view.online { "在线" } else { "离线" })
+                    } else {
+                        "未配对".to_string()
+                    };
+                    let mut row = div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px_2()
+                        .py_2()
+                        .rounded_sm()
+                        .bg(rgb(if selected { palette.tile } else { palette.surface }))
+                        .cursor_pointer()
+                        .id(("lansync-peer-row", view_index))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.lansync_selected_peer = if this.lansync_selected_peer.as_deref() == Some(view.id.as_str()) {
+                                None
+                            } else {
+                                Some(view.id.clone())
+                            };
+                            cx.notify();
+                        }))
+                        .child(div().flex().flex_col()
+                            .child(format!("{}（{}）", view.name, view.kind))
+                            .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child(status)));
+                    let mut details = String::new();
+                    if view.paired {
+                        if view.last_sync > 0 {
+                            details.push_str(&format!("最近同步 {}", crate::lansync::node::format_hhmmss(view.last_sync)));
+                        }
+                        if !view.security_code.is_empty() {
+                            if !details.is_empty() {
+                                details.push_str(" · ");
+                            }
+                            details.push_str(&format!("安全码 {}", view.security_code));
+                        }
+                    }
+                    if !details.is_empty() {
+                        row = row.child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child(details));
+                    }
+                    device_list = device_list.child(row);
+                }
+                panel = panel.child(device_list);
+                if self.lansync_selected_peer.is_some() {
+                    panel = panel.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(palette.tile))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(0xe5534b)))
+                            .id("lansync-unpair")
+                            .on_click(cx.listener(|this, _, _, cx| this.unpair_lansync_peer(cx)))
+                            .child("解除配对"),
+                    );
+                }
+                // ---- 日志尾部 ----
+                let logs = node.log_lines();
+                let tail = logs.iter().rev().take(30).rev();
+                let mut log_block = div()
+                    .mt_2()
+                    .p_2()
+                    .rounded_sm()
+                    .bg(rgb(palette.surface))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(10.))
+                    .text_color(rgb(palette.muted));
+                for line in tail {
+                    log_block = log_block.child(format!(
+                        "{}  {}",
+                        crate::lansync::node::format_hhmmss(line.at),
+                        line.text
+                    ));
+                }
+                panel = panel.child(log_block);
+            }
+            (None, Some(error)) => {
+                panel = panel
+                    .child(
+                        div()
+                            .text_color(rgb(palette.muted))
+                            .child(if self.lansync_enabled {
+                                "已关闭（启动失败）"
+                            } else {
+                                "已关闭"
+                            }),
+                    )
+                    .child(div().text_color(rgb(0xd1242f)).child(error.clone()))
+                    .child(div().text_size(px(10.)).text_color(rgb(palette.muted))
+                        .child("可先关闭占用 UDP 46000 / TCP 5600 的其他程序，或在偏好设置里关闭局域网同步。"));
+            }
+            (None, None) => {
+                panel = panel.child(
+                    div()
+                        .text_color(rgb(palette.muted))
+                        .child("已关闭。可在偏好设置的“本地接口”里开启。"),
+                );
+            }
+        }
+        panel.into_any_element()
+    }
+
     fn save_reviewer_settings(&mut self) {
         let settings = ReviewerSettings {
             auto_play_audio: self.auto_play_audio,
@@ -11402,7 +11643,7 @@ impl Reviewer {
                 .as_ref()
                 .map(|server| server.port())
                 .unwrap_or_else(default_ankiconnect_port),
-            lansync_enabled: default_lansync_enabled(),
+            lansync_enabled: self.lansync_enabled,
         };
         match serde_json::to_vec_pretty(&settings)
             .map_err(|error| error.to_string())
@@ -13869,6 +14110,18 @@ impl Reviewer {
         if let Some(error) = &self.ankiconnect_error {
             rows = rows.child(div().text_size(px(10.)).text_color(rgb(0xd1242f)).child(error.clone()));
         }
+        rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
+            .child(match &self.lansync {
+                Some(node) => format!("局域网同步（apkg 双向，本机端口 {}）", node.port()),
+                None => "局域网同步（apkg 双向）".to_string(),
+            })
+            .child(div().cursor_pointer().px_2().py_1().rounded_sm().bg(rgb(palette.tile))
+                .id("toggle-lansync")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync(cx)))
+                .child(if self.lansync_enabled { "☑ 开启" } else { "☐ 关闭" })));
+        if let Some(error) = &self.lansync_start_error {
+            rows = rows.child(div().text_size(px(10.)).text_color(rgb(0xd1242f)).child(error.clone()));
+        }
 
         rows = rows.child(div().mt_2().font_weight(FontWeight(600.)).child("键盘快捷键"));
         rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.muted))
@@ -14887,7 +15140,12 @@ impl Reviewer {
                         .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.tile))
                             .text_color(rgb(palette.muted)).id("open-another-collection")
                             .on_click(cx.listener(|this, _, _, cx| this.choose_collection_folder(cx)))
-                            .child("打开其他集合…")))
+                            .child("打开其他集合…"))
+                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(if self.show_lansync { palette.accent } else { palette.tile }))
+                            .text_color(rgb(if self.show_lansync { palette.on_accent } else { palette.muted }))
+                            .id("open-lansync")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync_panel(cx)))
+                            .child("局域网同步")))
                     .child(if let Some(path) = &self.pending_collection_switch {
                         let name = path.file_name().map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_else(|| path.display().to_string());
@@ -16125,6 +16383,8 @@ impl Render for Reviewer {
             .child(if self.image_occlusion_open { div().h(px(0.)).into_any_element() } else { self.top_bar(&palette, cx) })
             .child(if self.show_preferences {
                 self.preferences_panel(&palette, cx)
+            } else if self.show_lansync {
+                self.lansync_panel(&palette, cx)
             } else if self.reviewer_card_info_open {
                 self.reviewer_card_info_area(&palette, cx)
             } else if self.image_occlusion_open {
