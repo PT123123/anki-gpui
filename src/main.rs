@@ -22,6 +22,10 @@ struct MediaAssets;
 
 impl AssetSource for MediaAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        // 界面图标是内嵌资源（ui/ 前缀），先于用户媒体目录查询。
+        if let Some(source) = anki_gpui::icons::lookup(path) {
+            return Ok(Some(Cow::Borrowed(source.as_bytes())));
+        }
         Ok(std::fs::read(path).ok().map(Cow::Owned))
     }
 

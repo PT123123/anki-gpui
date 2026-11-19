@@ -63,6 +63,8 @@ During review, `Ctrl/Cmd+1`–`7` sets a card flag; pressing the shortcut for th
 - Renderer (`src/ui.rs`): flat absolute-rect scene, inherited text style, text runs, boxes,
   borders/radii/opacity, raster images, SVG (tinted by its own fill), audio button, input box,
   z-index ordering, fonts loaded from the media folder.
+- UI chrome icons are vector, not glyphs: every affordance that used to be a text glyph
+  (`▾ ▸ ★ ☆ ↶ ↷ ▶ ■ □ ↻ ‹ › ⋯ ◉`) is now an embedded Lucide-style SVG. See "Icon system" below.
 - Type-answer editing supports character navigation, Shift selection, select all, cut/copy/paste, visible selection highlighting, and GPUI's native IME marked-text/commit callbacks.
 - Reviewer chrome: deck title, queue counts, answer timer, show-answer / four rating buttons.
 - Reviewer actions: `M` opens or closes the card actions menu; bury or suspend the current card or all cards from its note; set or clear all seven native card flags from the menu or Ctrl/Cmd+1–7 shortcuts. Repeating the shortcut for the current flag clears it. The queue reloads after an action.
@@ -229,10 +231,45 @@ applied for that role:
   source-mtime freshness check (a stale exe refuses to package).
 - `--review <deckId>` CLI alias (same entry as anki-qt, alias of `--deck`).
 
+## Icon system (2026-11-19)
+
+Two layers, both vector:
+
+**1. Application icon.** `assets/app.ico` is a midnight-blue rounded square with a champagne-gold
+Georgia "A" wordmark, drawn at 256/64/48/32/16 px and packed PNG-in-ICO by
+`scripts/make_icon.ps1` (`powershell -File scripts/make_icon.ps1` regenerates it). `build.rs`
+embeds it into the executable with `winresource` as icon resource ID 1 — the same ID GPUI's
+Windows backend loads (`LoadImageW(MAKEINTRESOURCE(1))`) for the window class, so the taskbar and
+title bar show it without any extra code.
+
+**2. UI chrome icons.** `src/icons.rs` holds embedded Lucide-style SVG (24 viewBox, stroke 2,
+`currentColor`). They are served by the `AssetSource` in `src/main.rs` under `ui/<name>.svg`, so
+they never touch the collection's media folder. `src/ui.rs` exposes three helpers:
+
+| Helper | Purpose |
+| --- | --- |
+| `icon(name, size, color)` | one SVG; `size` is logical px, 11–14 px reads best |
+| `checkbox(checked, label, color)` | `square-check` / `square` plus the label |
+| `disclosure(collapsed, color)` | `chevron-right` when collapsed, `chevron-down` when open |
+
+GPUI rasterizes an SVG into an alpha mask and tints it with the element's own `text_color`. The
+svg element does **not** inherit the parent's `text_color` (only text runs cascade, through
+`window.text_style()`), so the color is passed explicitly — that is why every call site names a
+palette role rather than relying on inheritance.
+
+Replaced glyphs: `▾ ▸` disclosure, `★ ☆` note mark, `↶ ↷` rotate, `▶` audio play, `■ □` every
+checkbox and toggle, `↻` cycle-on-click, `‹ ›` prev/next, `← →` column reorder, `⋯` overflow
+menu, `◉` graph node, `⇧` shift hint. Text that merely contains an arrow (`旧 → 新`) stays text.
+
+Regenerating the icon list is mechanical. `scripts/check_icons.ps1` (also wired into
+`just verify`) asserts that every `icon()` call resolves to a table entry, that every SVG is
+well-formed XML with a `viewBox`, and that the table has no duplicate paths.
+
 ## Known limits
 
 - GPUI draws SVG as a monochrome sprite: the tint comes from the file's first `fill="#…"`.
-  Multi-colour SVGs render flat.
+  Multi-colour SVGs render flat. This applies to SVG inside cards; UI chrome icons are tinted
+  by the element's own `text_color` instead (see "Icon system").
 - IR rects are compile-time snapshots; there is no reflow for arbitrary widths or font sizes
   (that needs IR v1.1 line boxes, same gap as `anki-qt`).
 - No ruby `rt` re-centering yet. Type-answer cards accept keyboard input and use the Anki core comparison result; caret navigation, backspace/delete, Home/End, Shift selection, select all, cut/copy/paste, visible selection highlighting, and GPUI native IME composition work. Cloze deletions can be revealed individually by clicking or all at once with `Alt+C` / the reviewer button.

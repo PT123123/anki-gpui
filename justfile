@@ -22,10 +22,15 @@ probe *ARGS:
 test:
     cargo test
 
-# 门禁：构建 + 全量测试。切片完成前必须绿。
+# 图标一致性：每个 icon() 调用的名字都要在内嵌表里，每份 SVG 都要合法
+check-icons:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check_icons.ps1
+
+# 门禁：构建 + 全量测试 + 图标一致性。切片完成前必须绿。
 verify:
     cargo build --bins
     cargo test
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check_icons.ps1
 
 # 发布构建（shared target-dir 下的 release exe）
 release:

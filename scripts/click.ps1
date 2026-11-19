@@ -1,4 +1,4 @@
-﻿﻿# 向 anki-gpui 主窗口 PostMessage 模拟左键点击（不移动鼠标、不抢焦点）。用法：
+﻿# 向 anki-gpui 主窗口 PostMessage 模拟左键点击（不移动鼠标、不抢焦点）。用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/click.ps1 <x> <y>
 # 坐标是**客户区**像素。可选 -Double 双击。
 param(

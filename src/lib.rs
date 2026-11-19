@@ -3,6 +3,7 @@ pub mod audio;
 pub mod backend;
 pub mod collection;
 pub mod compile;
+pub mod icons;
 pub mod ir;
 pub mod lansync;
 pub mod theme;
