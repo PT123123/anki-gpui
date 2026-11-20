@@ -1,3 +1,4 @@
+pub mod addons;
 pub mod ankiconnect;
 pub mod audio;
 pub mod backend;

@@ -2492,6 +2492,219 @@ impl Backend {
         self.run(api::SVC_COLLECTION, 9, &anki_proto::generic::Empty {})?;
         Ok(())
     }
+
+    // ---- AnkiWeb add-on wave (B23-B29): execution primitives ----------------
+
+    /// B23 · Native TTS voices, `(id, name)`, optionally validated for availability.
+    pub fn all_tts_voices(&self, validate: bool) -> Result<Vec<(String, String)>, String> {
+        let bytes = self.run(
+            api::SVC_CARD_RENDERING,
+            api::CARD_RENDERING_ALL_TTS_VOICES,
+            &anki_proto::card_rendering::AllTtsVoicesRequest { validate },
+        )?;
+        let response = anki_proto::card_rendering::AllTtsVoicesResponse::decode(bytes.as_slice())
+            .map_err(|error| error.to_string())?;
+        Ok(response.voices.into_iter().map(|voice| (voice.id, voice.name)).collect())
+    }
+
+    /// B23 · Synthesize `text` with the native voice into a temp file and return
+    /// the bytes. The caller stores them through `add_media_file` and inserts the
+    /// `[sound:...]` reference — the same two hop path the Qt toolbox uses.
+    pub fn synthesize_tts(&self, voice_id: &str, speed: f32, text: &str) -> Result<Vec<u8>, String> {
+        let path = std::env::temp_dir().join(format!("anki-gpui-tts-{}.mp3", now_millis()));
+        let path_str = path.to_string_lossy().into_owned();
+        self.run(
+            api::SVC_CARD_RENDERING,
+            api::CARD_RENDERING_WRITE_TTS_STREAM,
+            &anki_proto::card_rendering::WriteTtsStreamRequest {
+                path: path_str.clone(),
+                voice_id: voice_id.to_string(),
+                speed,
+                text: text.to_string(),
+            },
+        )?;
+        let data = std::fs::read(&path).map_err(|error| format!("读取语音文件失败：{error}"))?;
+        let _ = std::fs::remove_file(&path);
+        Ok(data)
+    }
+
+    /// B24/B29 · Global FSRS load balancer. Easy-day weights only take effect
+    /// when this is on, matching Anki's native behaviour.
+    pub fn set_load_balancer_enabled(&self, enabled: bool) -> Result<(), String> {
+        self.run(
+            api::SVC_COLLECTION,
+            api::COL_SET_LOAD_BALANCER_ENABLED,
+            &anki_proto::generic::Bool { val: enabled },
+        )?;
+        Ok(())
+    }
+
+    /// B24 · Review-card due values from a native search, as `(card_id, due)`
+    /// pairs. Only review (queue 2) and day-learning (queue 3) cards participate:
+    /// new-card ordering is not a due date and must never be rewritten.
+    pub fn review_cards_due(&self, query: &str) -> Result<Vec<(i64, i32)>, String> {
+        let ids = self.search_card_ids(query)?;
+        let mut result = Vec::new();
+        for id in ids {
+            if let Ok(card) = self.get_card(id) {
+                if card.queue == 2 || card.queue == 3 {
+                    result.push((id, card.due));
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    /// B24 · Apply absolute due buckets to card groups in one undoable call each.
+    /// Returns the number of cards actually rescheduled.
+    pub fn set_due_buckets(&self, buckets: &[(i32, Vec<i64>)]) -> Result<usize, String> {
+        let mut written = 0usize;
+        for (due, card_ids) in buckets {
+            if card_ids.is_empty() { continue; }
+            self.set_cards_due(card_ids.clone(), &due.to_string())?;
+            written += card_ids.len();
+        }
+        Ok(written)
+    }
+
+    /// Read the current deck config plus the flags needed to write it back.
+    pub fn editable_deck_config(
+        &self,
+        deck_id: i64,
+    ) -> Result<(anki_proto::deck_config::DeckConfigsForUpdate, anki_proto::deck_config::DeckConfig), String> {
+        let options = self.deck_configs_for_update(deck_id)?;
+        let config_id = options.current_deck.as_ref().map(|deck| deck.config_id).unwrap_or_default();
+        let config = options
+            .all_config
+            .iter()
+            .filter_map(|entry| entry.config.as_ref())
+            .find(|config| config.id == config_id)
+            .cloned()
+            .ok_or_else(|| "牌组没有可用配置".to_string())?;
+        Ok((options, config))
+    }
+
+    /// B24/B26 · Write an edited deck config back via Anki's native service,
+    /// preserving the preset's FSRS/limit flags.
+    pub fn save_deck_config(
+        &self,
+        deck_id: i64,
+        config: anki_proto::deck_config::DeckConfig,
+        options: anki_proto::deck_config::DeckConfigsForUpdate,
+    ) -> Result<anki_proto::deck_config::DeckConfigsForUpdate, String> {
+        let fsrs = options.fsrs;
+        let ignore_limit = options.new_cards_ignore_review_limit;
+        let parent_limits = options.apply_all_parent_limits;
+        self.update_deck_config(deck_id, config, fsrs, ignore_limit, parent_limits)
+    }
+
+    /// B24 · Postpone (`postpone=true`) or advance a native-search card set by
+    /// `offset_days` absolute days, grouping by resulting due so each bucket is
+    /// one undoable native call. Returns `(written, skipped)`.
+    pub fn addon_fsrs_shift(&self, query: &str, offset_days: i32, postpone: bool) -> Result<(usize, usize), String> {
+        let cards = self.review_cards_due(query)?;
+        if cards.is_empty() {
+            return Err("没有匹配的到期/复习卡（新卡与学习卡不参与改期）".into());
+        }
+        let delta = if postpone { offset_days } else { -offset_days };
+        let mut buckets: std::collections::BTreeMap<i32, Vec<i64>> = std::collections::BTreeMap::new();
+        for (id, due) in cards {
+            buckets.entry((due + delta).max(1)).or_default().push(id);
+        }
+        let groups: Vec<(i32, Vec<i64>)> = buckets.into_iter().collect();
+        let written = self.set_due_buckets(&groups)?;
+        Ok((written, 0))
+    }
+
+    /// B24 · Spread a native-search card set evenly over the coming `days`.
+    pub fn addon_load_balance(&self, query: &str, days: i32) -> Result<usize, String> {
+        let cards = self.review_cards_due(query)?;
+        let due_ids: Vec<i64> = cards.iter().map(|(id, _)| *id).collect();
+        let plan = crate::addons::load_balance_plan(due_ids.len() as i32, days);
+        if plan.is_empty() {
+            return Err("没有可分配的到期卡片".into());
+        }
+        let mut buckets = Vec::new();
+        let mut cursor = 0usize;
+        for (index, count) in plan.iter().enumerate() {
+            let slice = due_ids[cursor..cursor + *count as usize].to_vec();
+            cursor += *count as usize;
+            buckets.push((index as i32 + 1, slice)); // bucket 0 would be today; start tomorrow
+        }
+        self.set_due_buckets(&buckets)
+    }
+
+    /// B24 · Write easy-day weights into the deck's preset and enable the global
+    /// load balancer (weights only take effect when it is on).
+    pub fn addon_easy_days(&self, deck_id: i64, weekdays_off: i32, reduction: f32) -> Result<(), String> {
+        let (options, mut config) = self.editable_deck_config(deck_id)?;
+        let weights = crate::addons::easy_day_percentages(weekdays_off, reduction);
+        if let Some(inner) = config.config.as_mut() {
+            inner.easy_days_percentages = weights;
+        }
+        let _ = self.save_deck_config(deck_id, config, options)?;
+        self.set_load_balancer_enabled(true)
+    }
+
+    /// B26 · Apply an exam plan by writing the computed daily-new limit into the
+    /// deck's preset through Anki's native update service.
+    pub fn addon_exam_plan(&self, deck_id: i64, pending_new: i32, days: i32, weekly_days: i32) -> Result<crate::addons::ExamPlan, String> {
+        let plan = crate::addons::exam_plan(pending_new, days, weekly_days);
+        if !plan.viable {
+            return Ok(plan);
+        }
+        let (options, mut config) = self.editable_deck_config(deck_id)?;
+        if let Some(inner) = config.config.as_mut() {
+            inner.new_per_day = plan.daily_new.max(0) as u32;
+        }
+        let _ = self.save_deck_config(deck_id, config, options)?;
+        Ok(plan)
+    }
+
+    /// B23 · Synthesize each matching note's target field into a media file and
+    /// append the `[sound:...]` reference. Returns the number of notes updated;
+    /// `on_progress` reports (done, total) so the shell can show a busy state.
+    pub fn addon_tts_batch(
+        &self,
+        query: &str,
+        voice_id: &str,
+        field_index: usize,
+        mut on_progress: impl FnMut(usize, usize),
+    ) -> Result<usize, String> {
+        if voice_id.is_empty() {
+            return Err("请先选择一个语音".into());
+        }
+        let note_ids = self.note_ids_for_cards(&self.search_card_ids(query)?)?;
+        let total = note_ids.len();
+        let mut written = 0usize;
+        for (index, note_id) in note_ids.iter().enumerate() {
+            let mut note = self.get_note(*note_id)?;
+            if field_index >= note.fields.len() {
+                continue;
+            }
+            let plain = crate::addons::tts_plain_text(&note.fields[field_index]);
+            if plain.is_empty() {
+                continue;
+            }
+            let media_name = crate::addons::tts_media_name(&plain, *note_id, 40);
+            let sound_tag = crate::addons::tts_sound_tag(&media_name);
+            if note.fields[field_index].contains(&sound_tag) {
+                on_progress(index + 1, total); // already synthesized on a previous run
+                continue;
+            }
+            let audio = self.synthesize_tts(voice_id, 1.0, &plain)?;
+            let stored = self.add_media_file(&media_name, audio)?;
+            note.fields[field_index].push_str(&crate::addons::tts_sound_tag(&stored));
+            self.run(
+                api::SVC_NOTES,
+                NOTES_UPDATE_METHOD,
+                &anki_proto::notes::UpdateNotesRequest { notes: vec![note], skip_undo_entry: false },
+            )?;
+            written += 1;
+            on_progress(index + 1, total);
+        }
+        Ok(written)
+    }
 }
 
 fn wikilink_targets(text: &str) -> Vec<String> {

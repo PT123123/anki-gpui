@@ -216,6 +216,16 @@ Aligned with the C++/Qt6 client (`anki-qt/`, see `docs/anki-gpui/TASKS.md` §与
 - **Yearly review heatmap** in deck statistics: GitHub-style grid, weekday-first rows, month
   labels, sqrt blue scale, year switching, full-history data independent of the stats range.
 
+## AnkiWeb add-on toolbox (2026-11-20)
+
+Aligned with anki-qt's B23–B29 add-on wave. A new "附加工具" button on the deck picker opens a toolbox overlay; every collection mutation goes through the native backend and remains undoable.
+
+- `src/addons.rs` holds the pure decisions (TTS text/name/chunks, FSRS due offsets, load-balance spread, easy-day weights, corner review, exam planner, advanced browser columns, clickable tag queries) with 7 Rust unit tests mirroring Qt's `tst_addons` B23–B28 slots.
+- **FSRS Helper**: postpone or advance every review card from a native search by an absolute-day offset (new/learning cards are skipped), or spread matched due cards evenly across the coming N days. Cards are grouped by resulting due so each bucket is one undoable native call.
+- **Easy days**: writes per-weekday load weights into the deck's preset and enables Anki's global load balancer. **Exam planner**: computes daily new cards from pending count, days-until-exam and study days/week, then writes the limit into the preset.
+- **TTS batch**: lists native system voices, synthesizes each matching note's chosen field into a media file, appends `[sound:...]`, and saves through Anki's note-update service.
+- All decisions use the same protobuf service surface as anki-qt/AnkiDroid; rslib, the DB schema and the wire protocol are untouched.
+
 ## Primary-client hardening (2026-11-19)
 
 This client is now the main Anki Plus desktop app; the Qt client is being retired. Hardening

@@ -20,6 +20,7 @@ use gpui::{
     MouseButton, ScrollWheelEvent, StyledText,
 };
 
+use crate::addons::{self, AddonToolsState};
 use crate::audio;
 use crate::backend::{Backend, StatsOverview};
 use crate::compile::IrCompiler;
@@ -511,6 +512,8 @@ pub struct Reviewer {
     lansync_start_error: Option<String>,
     show_lansync: bool,
     lansync_selected_peer: Option<String>,
+    show_addon_tools: bool,
+    addon_tools: AddonToolsState,
     pending_csv_import: Option<(PathBuf, anki_proto::import_export::CsvMetadata)>,
     deck_id: Option<i64>,
     cards: Vec<QueuedCard>,
@@ -953,6 +956,8 @@ impl Reviewer {
             lansync_start_error: None,
             show_lansync: matches!(std::env::var("ANKI_GPUI_START_VIEW").as_deref(), Ok("lansync") | Ok("lan")),
             lansync_selected_peer: None,
+            show_addon_tools: false,
+            addon_tools: AddonToolsState::new(),
             pending_csv_import: None,
             deck_id,
             cards: Vec::new(),
@@ -1773,6 +1778,28 @@ impl Reviewer {
     }
 
     fn type_answer_keydown(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.show_addon_tools && self.addon_tools.input_active != 0 {
+            if event.is_held { return; }
+            let target = self.addon_tools.input_active;
+            match event.keystroke.key.as_str() {
+                "enter" | "escape" => { self.addon_tools.input_active = 0; cx.notify(); }
+                "backspace" => { self.addon_pop_input(target); cx.notify(); }
+                "v" if event.keystroke.modifiers.control || event.keystroke.modifiers.platform => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        self.push_addon_input(target, &text);
+                        cx.notify();
+                    }
+                }
+                _ if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform && !event.keystroke.modifiers.alt => {
+                    if let Some(text) = event.keystroke.key_char.as_ref() {
+                        self.push_addon_input(target, text);
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.reviewer_card_info_open {
             if !event.is_held && event.keystroke.key == "escape" {
                 self.close_reviewer_card_info(cx);
@@ -11662,6 +11689,138 @@ impl Reviewer {
         cx.notify();
     }
 
+    // ---- AnkiWeb add-on toolbox (B23-B29) ----------------------------------
+
+    fn toggle_addon_tools_panel(&mut self, cx: &mut Context<Self>) {
+        self.show_addon_tools = !self.show_addon_tools;
+        self.addon_tools.input_active = 0;
+        if self.show_addon_tools && self.addon_tools.voices.is_empty() {
+            let backend = self.backend.clone();
+            cx.spawn(async move |this, cx| {
+                let voices = cx.background_executor().spawn(async move { backend.all_tts_voices(true) }).await;
+                this.update(cx, |this, cx| {
+                    match voices {
+                        Ok(voices) => {
+                            if this.addon_tools.voice_id.is_empty() {
+                                this.addon_tools.voice_id = voices.first().map(|(id, _)| id.clone()).unwrap_or_default();
+                            }
+                            this.addon_tools.voices = voices;
+                        }
+                        Err(error) => this.addon_tools.report = Some(format!("语音列表加载失败：{error}")),
+                    }
+                    cx.notify();
+                }).ok();
+            }).detach();
+        }
+        cx.notify();
+    }
+
+    /// Route a keystroke into the active add-on input. Numeric targets accept
+    /// only digits (with `-`, `.` and the unit letters where meaningful).
+    fn push_addon_input(&mut self, target: u8, text: &str) {
+        let accepted: String = match target {
+            1 => text.to_string(), // search query: arbitrary text
+            2 => text.chars().filter(|ch| ch.is_ascii_digit() || *ch == '-').collect(), // offset days
+            3 | 5 | 6 | 7 | 8 | 9 => text.chars().filter(char::is_ascii_digit).collect(),
+            4 => text.chars().filter(|ch| ch.is_ascii_digit() || *ch == '.').collect(),
+            _ => String::new(),
+        };
+        match target {
+            1 => self.addon_tools.search.push_str(&accepted),
+            2 => self.addon_tools.offset_days.push_str(&accepted),
+            3 => self.addon_tools.balance_days.push_str(&accepted),
+            4 => self.addon_tools.reduction.push_str(&accepted),
+            5 => self.addon_tools.pending_new.push_str(&accepted),
+            6 => self.addon_tools.exam_days.push_str(&accepted),
+            7 => self.addon_tools.weekly_days.push_str(&accepted),
+            8 => self.addon_tools.field_index.push_str(&accepted),
+            9 => self.addon_tools.weekdays_off.push_str(&accepted),
+            _ => {}
+        }
+    }
+
+    fn addon_pop_input(&mut self, target: u8) {
+        match target {
+            1 => { self.addon_tools.search.pop(); },
+            2 => { self.addon_tools.offset_days.pop(); },
+            3 => { self.addon_tools.balance_days.pop(); },
+            4 => { self.addon_tools.reduction.pop(); },
+            5 => { self.addon_tools.pending_new.pop(); },
+            6 => { self.addon_tools.exam_days.pop(); },
+            7 => { self.addon_tools.weekly_days.pop(); },
+            8 => { self.addon_tools.field_index.pop(); },
+            9 => { self.addon_tools.weekdays_off.pop(); },
+            _ => {}
+        }
+    }
+
+    /// Run one add-on toolbox action on the background executor.
+    /// task: 0/1 FSRS postpone/advance, 2 load balance, 3 easy days,
+    /// 4 exam plan, 5 TTS batch.
+    fn run_addon_tool(&mut self, task: u8, cx: &mut Context<Self>) {
+        if self.addon_tools.busy { return; }
+        self.addon_tools.busy = true;
+        self.addon_tools.report = Some("处理中…".into());
+        let backend = self.backend.clone();
+        let search = self.addon_tools.search.clone();
+        let offset = self.addon_tools.offset_days.parse::<i32>().unwrap_or(3);
+        let days = self.addon_tools.balance_days.parse::<i32>().unwrap_or(7);
+        let weekdays_off = self.addon_tools.weekdays_off.parse::<i32>().unwrap_or(2);
+        let reduction = self.addon_tools.reduction.parse::<f32>().unwrap_or(0.5);
+        let pending = self.addon_tools.pending_new.parse::<i32>().unwrap_or(100);
+        let exam_days = self.addon_tools.exam_days.parse::<i32>().unwrap_or(14);
+        let weekly = self.addon_tools.weekly_days.parse::<i32>().unwrap_or(7);
+        let field_index = self.addon_tools.field_index.parse::<usize>().unwrap_or(0);
+        let voice_id = self.addon_tools.voice_id.clone();
+        let deck_id = self.deck_id.unwrap_or(1);
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move {
+                let outcome: Result<String, String> = match task {
+                    0 | 1 => {
+                        if search.trim().is_empty() { return Err("请先填写卡片搜索条件".into()); }
+                        let (written, skipped) = backend.addon_fsrs_shift(&search, offset, task == 0)?;
+                        Ok(format!("改期完成：{written} 张（新卡/学习卡跳过 {skipped} 张）。"))
+                    }
+                    2 => {
+                        if search.trim().is_empty() { return Err("请先填写卡片搜索条件".into()); }
+                        let written = backend.addon_load_balance(&search, days)?;
+                        Ok(format!("负载均衡完成：{written} 张分配到未来 {days} 天。"))
+                    }
+                    3 => {
+                        backend.addon_easy_days(deck_id, weekdays_off, reduction)?;
+                        Ok(format!("轻松日已写入当前牌组（每周 {weekdays_off} 天减量 {:.0}%），并开启负载均衡。", reduction * 100.0))
+                    }
+                    4 => {
+                        let plan = addons::exam_plan(pending, exam_days, weekly);
+                        if !plan.viable { return Ok((addons::exam_plan_label(&plan), backend.undo_status().ok())); }
+                        backend.addon_exam_plan(deck_id, pending, exam_days, weekly)?;
+                        Ok(format!("{}（已写入当前牌组每日新卡上限）", addons::exam_plan_label(&plan)))
+                    }
+                    5 => {
+                        if search.trim().is_empty() { return Err("请先填写卡片搜索条件".into()); }
+                        let written = backend.addon_tts_batch(&search, &voice_id, field_index, |_, _| {})?;
+                        Ok(format!("语音批量生成完成：写入 {written} 条 [sound:] 引用。"))
+                    }
+                    _ => Err("未知工具".into()),
+                };
+                let report = outcome?;
+                let undo = backend.undo_status().ok();
+                Ok::<_, String>((report, undo))
+            }).await;
+            this.update(cx, |this, cx| {
+                this.addon_tools.busy = false;
+                match result {
+                    Ok((report, undo)) => {
+                        this.addon_tools.report = Some(report);
+                        if let Some(undo) = undo { this.undo_status = Some(undo); }
+                    }
+                    Err(error) => this.addon_tools.report = Some(format!("失败：{error}")),
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
+    }
+
     fn unpair_lansync_peer(&mut self, cx: &mut Context<Self>) {
         if let Some(peer_id) = self.lansync_selected_peer.take() {
             if let Some(node) = &self.lansync {
@@ -11669,6 +11828,102 @@ impl Reviewer {
             }
         }
         cx.notify();
+    }
+
+    /// A single labelled input chip for the add-on toolbox. `target` maps to
+    /// the keydown router; active inputs get the champagne-gold border.
+    fn addon_input(&self, label: &str, value: &str, target: u8, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.addon_tools.input_active == target;
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().w(px(96.)).text_size(px(11.)).text_color(rgb(palette.muted)).child(label.to_string()))
+            .child(div()
+                .flex_1()
+                .px_3().py_2().rounded_sm().bg(rgb(palette.surface))
+                .border_1().border_color(rgb(if active { palette.accent } else { palette.border }))
+                .cursor_text().id(("addon-input", target as u32))
+                .on_click(cx.listener(move |this, _, _, cx| { this.addon_tools.input_active = target; cx.notify(); }))
+                .child(if value.is_empty() { "…".to_string() } else { value.to_string() }))
+            .into_any_element()
+    }
+
+    /// AnkiWeb add-on toolbox (B23-B29): TTS batch, FSRS scheduling helpers,
+    /// exam planner and easy days. Collection work runs through the backend.
+    fn addon_tools_panel(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.addon_tools.busy;
+        let action = |label: &'static str, id: &'static str, task: u8, palette: &Palette, cx: &mut Context<Self>| {
+            div()
+                .cursor_pointer().px_3().py_2().rounded(RADIUS_M)
+                .border_1().border_color(rgb(palette.hairline))
+                .hover(|style| style.bg(rgb(palette.tile)))
+                .text_color(rgb(if busy { palette.faint } else { palette.muted }))
+                .id(id)
+                .on_click(cx.listener(move |this, _, _, cx| this.run_addon_tool(task, cx)))
+                .child(label)
+        };
+        let voice_labels: Vec<(String, String)> = self.addon_tools.voices.iter()
+            .map(|(id, name)| (id.clone(), name.clone())).collect();
+        let mut panel = div()
+            .flex_1().w_full().p(SPACE_L)
+            .flex().flex_col().gap_3()
+            .text_size(px(12.)).font_family(FONT_SANS)
+            .text_color(rgb(palette.text))
+            .child(div().flex().items_center().justify_between()
+                .child(div().text_size(px(18.)).font_weight(FontWeight(600.)).child("附加工具"))
+                .child(div().px_2().py_1().rounded_sm().cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.tile))).id("close-addon-tools")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_addon_tools_panel(cx)))
+                    .child("关闭")));
+
+        panel = panel.child(div().text_size(px(10.)).text_color(rgb(palette.faint))
+            .child("对齐 AnkiWeb 热门插件。所有集合改动均可经撤销恢复。"));
+
+        // FSRS Helper · scheduling
+        panel = panel.child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("FSRS 调度助手"));
+        panel = panel.child(self.addon_input("卡片搜索", &self.addon_tools.search, 1, palette, cx));
+        panel = panel.child(self.addon_input("偏移天数", &self.addon_tools.offset_days, 2, palette, cx));
+        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
+            .child(action("延期（+）", "addon-fsrs-postpone", 0, palette, cx))
+            .child(action("提前（−）", "addon-fsrs-advance", 1, palette, cx)));
+        panel = panel.child(self.addon_input("分摊天数", &self.addon_tools.balance_days, 3, palette, cx));
+        panel = panel.child(action("负载均衡：分摊到期卡", "addon-load-balance", 2, palette, cx));
+
+        // Easy days + exam planner
+        panel = panel.child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("轻松日与考试计划"));
+        panel = panel.child(self.addon_input("每周减量天数", &self.addon_tools.weekdays_off, 9, palette, cx));
+        panel = panel.child(self.addon_input("减量比例 0-1", &self.addon_tools.reduction, 4, palette, cx));
+        panel = panel.child(action("写入轻松日", "addon-easy-days", 3, palette, cx));
+        panel = panel.child(self.addon_input("待学新卡", &self.addon_tools.pending_new, 5, palette, cx));
+        panel = panel.child(self.addon_input("距考试天数", &self.addon_tools.exam_days, 6, palette, cx));
+        panel = panel.child(self.addon_input("每周学习天数", &self.addon_tools.weekly_days, 7, palette, cx));
+        panel = panel.child(action("生成考试计划并应用", "addon-exam-plan", 4, palette, cx));
+
+        // TTS batch
+        panel = panel.child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("TTS 批量语音"));
+        panel = panel.child(self.addon_input("字段序号", &self.addon_tools.field_index, 8, palette, cx));
+        if voice_labels.is_empty() {
+            panel = panel.child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child("未检测到可用的系统语音"));
+        } else {
+            for (index, (id, name)) in voice_labels.iter().enumerate() {
+                let selected = self.addon_tools.voice_id == *id;
+                let voice_id = id.clone();
+                panel = panel.child(div().cursor_pointer().px_3().py_2().rounded_sm()
+                    .bg(rgb(if selected { palette.tile } else { palette.surface }))
+                    .text_color(rgb(if selected { palette.accent } else { palette.muted }))
+                    .id(("addon-voice", index as u32))
+                    .on_click(cx.listener(move |this, _, _, cx| { this.addon_tools.voice_id = voice_id.clone(); cx.notify(); }))
+                    .child(name.clone()));
+            }
+        }
+        panel = panel.child(action("合成并写入 [sound:]", "addon-tts-batch", 5, palette, cx));
+
+        if let Some(report) = &self.addon_tools.report {
+            panel = panel.child(div().mt_1().p_3().rounded_md().bg(rgb(palette.tile))
+                .text_size(px(11.)).text_color(rgb(palette.muted)).child(report.clone()));
+        }
+        panel.into_any_element()
     }
 
     /// LAN sync 状态面板（对齐 anki-qt lansync_ui：状态行 + 设备列表 + 日志尾部
@@ -15424,6 +15679,11 @@ impl Reviewer {
                     .child(list)
                     .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("学习操作"))
                     .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(if self.show_addon_tools { palette.accent } else { palette.tile }))
+                            .text_color(rgb(if self.show_addon_tools { palette.on_accent } else { palette.muted }))
+                            .id("open-addon-tools")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_addon_tools_panel(cx)))
+                            .child("附加工具"))
                         .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("sort-deck-new-cards")
                             .on_click(cx.listener(|this, _, _, cx| this.sort_current_deck(false, cx)))
@@ -16830,6 +17090,8 @@ impl Render for Reviewer {
                 self.preferences_panel(&palette, cx)
             } else if self.show_lansync {
                 self.lansync_panel(&palette, cx)
+            } else if self.show_addon_tools {
+                self.addon_tools_panel(&palette, cx)
             } else if self.reviewer_card_info_open {
                 self.reviewer_card_info_area(&palette, cx)
             } else if self.image_occlusion_open {
