@@ -92,6 +92,8 @@ struct NodeInner {
     trust: TrustStore,
     codes: PairCodeBook,
     port: AtomicI64,
+    /// LocalSend 式同网段信任：未配对设备也能直接用公开 kid 收发。关闭时行为与 v2 完全一致。
+    direct_mode: bool,
 }
 
 /// LAN sync 节点句柄。一个集合目录一个身份（lansync-identity.json）。
@@ -113,6 +115,7 @@ impl LanSyncNode {
         port_hint: u16,
         discovery_port: Option<u16>,
         auto_pair_enabled: bool,
+        direct_mode: bool,
     ) -> Result<Arc<Self>, String> {
         std::fs::create_dir_all(data_dir).map_err(|error| format!("创建数据目录失败：{error}"))?;
 
@@ -188,6 +191,7 @@ impl LanSyncNode {
             trust,
             codes,
             port: AtomicI64::new(0),
+            direct_mode,
         });
 
         // ---- HTTP 面 + 发现 ----
@@ -426,20 +430,23 @@ impl NodeInner {
 
     fn secret_for_peer(&self, peer_id: &str) -> Vec<u8> {
         let state = self.state.lock().expect("node state");
-        state
-            .devices
-            .iter()
-            .find(|device| device.peer_id == peer_id)
+        let device = state.devices.iter().find(|device| device.peer_id == peer_id);
+        // 免配对直连：未配对（甚至尚未入表）的对端直接用公开密钥，跳过握手。
+        if self.direct_mode && device.map(|d| !d.paired).unwrap_or(true) {
+            return crate::lansync::crypto::direct_secret();
+        }
+        device
             .map(|device| hex::decode(&device.secret_hex).unwrap_or_default())
             .unwrap_or_default()
     }
 
     fn kid_for_peer(&self, peer_id: &str) -> String {
         let state = self.state.lock().expect("node state");
-        state
-            .devices
-            .iter()
-            .find(|device| device.peer_id == peer_id)
+        let device = state.devices.iter().find(|device| device.peer_id == peer_id);
+        if self.direct_mode && device.map(|d| !d.paired).unwrap_or(true) {
+            return crate::lansync::crypto::direct_kid();
+        }
+        device
             .map(|device| device.kid.clone())
             .unwrap_or_default()
     }
@@ -624,6 +631,10 @@ impl LanServerSink for NodeSink {
     }
 
     fn secret_for_kid(&self, kid: &str) -> Vec<u8> {
+        // 直连公开 kid：只在开关打开时放行；关掉后同一份密文立刻失效。
+        if self.0.direct_mode && kid == crate::lansync::crypto::direct_kid() {
+            return crate::lansync::crypto::direct_secret();
+        }
         let state = self.0.state.lock().expect("node state");
         state
             .devices
@@ -808,7 +819,8 @@ fn auto_pair_scan(inner: &Arc<NodeInner>, now_ms: i64) {
     }
     let candidates: Vec<Candidate> = {
         let state = inner.state.lock().expect("node state");
-        if !state.auto_pair_enabled {
+        if !state.auto_pair_enabled || inner.direct_mode {
+            // 直连模式不需要共享密钥，跳过握手，否则会为了已经能用的对端白跑一轮。
             return;
         }
         let mut candidates = Vec::new();
@@ -976,7 +988,8 @@ fn run_rounds(inner: &Arc<NodeInner>, now_ms: i64, want_push: bool, want_pull: b
         let now_secs_value = now_ms / 1000;
         let mut targets = Vec::new();
         for device in &state.devices {
-            if !device.paired || device.peer_id == inner.device_id {
+            // 直连模式下所有在线设备都可直接同步，不再要求配对。
+            if (!device.paired && !inner.direct_mode) || device.peer_id == inner.device_id {
                 continue;
             }
             if now_secs_value - device.last_seen > ONLINE_WINDOW_SECS {

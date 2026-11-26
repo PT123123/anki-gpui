@@ -92,6 +92,21 @@ pub fn kid_of(shared_secret: &[u8]) -> String {
     hex::encode(&hmac_sha256_raw(shared_secret, b"kid")[..4])
 }
 
+/// LocalSend 式免配对直连（同网段信任）：两端共用一个**公开**的共享密钥。
+/// 它让现有 envelope / route / HKDF 格式原样复用，任何同网段设备都能推导出来，
+/// 所以只提供格式兼容与误触防护，**不提供机密性**。UI 必须明说这一点。
+/// 配对模式仍用各自协商出的私钥，两者互不干扰。
+pub const DIRECT_IKM: &[u8] = b"anki-lan-sync/direct/open-trust/v1";
+
+pub fn direct_secret() -> Vec<u8> {
+    hkdf_sha256(DIRECT_IKM, envelope_salt(), b"direct-shared", AES_KEY_BYTES)
+}
+
+/// 所有设备共用的固定 kid；服务端只在直连开关打开时接受它。
+pub fn direct_kid() -> String {
+    kid_of(&direct_secret())
+}
+
 pub fn security_code_of(shared_secret: &[u8]) -> String {
     let digest = Sha256::digest(shared_secret);
     hex::encode(&digest[..2])

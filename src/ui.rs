@@ -119,6 +119,8 @@ struct ReviewerSettings {
     ankiconnect_port: u16,
     #[serde(default = "default_lansync_enabled")]
     lansync_enabled: bool,
+    #[serde(default = "default_lansync_direct")]
+    lansync_direct: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +178,9 @@ fn default_spacebar_rates_card() -> bool { true }
 fn default_ankiconnect_enabled() -> bool { true }
 fn default_ankiconnect_port() -> u16 { 8765 }
 fn default_lansync_enabled() -> bool { true }
+
+/// LocalSend 式免配对直连默认开启：同网段发现即可同步，不弹配对码。
+fn default_lansync_direct() -> bool { true }
 fn default_browser_note_columns() -> Vec<String> { vec!["noteFld".into(), "note".into(), "template".into(), "noteTags".into()] }
 fn default_browser_card_columns() -> Vec<String> { vec!["noteFld".into(), "template".into(), "deck".into(), "cardDue".into(), "cardIvl".into(), "cardLapses".into()] }
 
@@ -334,6 +339,7 @@ fn load_reviewer_settings(path: &Path) -> ReviewerSettings {
             ankiconnect_enabled: default_ankiconnect_enabled(),
             ankiconnect_port: default_ankiconnect_port(),
             lansync_enabled: default_lansync_enabled(),
+            lansync_direct: default_lansync_direct(),
         })
 }
 
@@ -509,6 +515,7 @@ pub struct Reviewer {
     ankiconnect_port_input: String,
     lansync: Option<Arc<crate::lansync::node::LanSyncNode>>,
     lansync_enabled: bool,
+    lansync_direct: bool,
     lansync_start_error: Option<String>,
     show_lansync: bool,
     lansync_selected_peer: Option<String>,
@@ -953,6 +960,7 @@ impl Reviewer {
             ankiconnect_port_input: String::new(),
             lansync: None,
             lansync_enabled: false,
+            lansync_direct: default_lansync_direct(),
             lansync_start_error: None,
             show_lansync: matches!(std::env::var("ANKI_GPUI_START_VIEW").as_deref(), Ok("lansync") | Ok("lan")),
             lansync_selected_peer: None,
@@ -1279,6 +1287,7 @@ impl Reviewer {
         this.ankiconnect_enabled = settings.ankiconnect_enabled;
         this.start_ankiconnect(settings.ankiconnect_enabled, settings.ankiconnect_port);
         this.lansync_enabled = settings.lansync_enabled;
+        this.lansync_direct = settings.lansync_direct;
         this.start_lansync(settings.lansync_enabled);
         this.reload(cx);
         // 设计 QA 直达入口：ANKI_GPUI_START_VIEW=addnote|stats
@@ -1336,6 +1345,7 @@ impl Reviewer {
             5600,
             Some(crate::lansync::discovery::UDP_PORT),
             true,
+            self.lansync_direct,
         ) {
             Ok(node) => self.lansync = Some(node),
             Err(error) => self.lansync_start_error = Some(error),
@@ -11683,6 +11693,16 @@ impl Reviewer {
         cx.notify();
     }
 
+    /// 免配对直连开关：改设置并重启节点，让服务端立刻开始/停止接受公开 kid。
+    fn toggle_lansync_direct(&mut self, cx: &mut Context<Self>) {
+        self.lansync_direct = !self.lansync_direct;
+        self.save_reviewer_settings();
+        if self.lansync_enabled {
+            self.start_lansync(true);
+        }
+        cx.notify();
+    }
+
     fn toggle_lansync_panel(&mut self, cx: &mut Context<Self>) {
         self.show_lansync = !self.show_lansync;
         self.lansync_selected_peer = None;
@@ -11964,7 +11984,8 @@ impl Reviewer {
                     div()
                         .text_color(rgb(palette.muted))
                         .child(format!(
-                            "已开启：自动发现、自动配对…（本机 {}，端口 {}）",
+                            "已开启：自动发现、{}（本机 {}，端口 {}）",
+                            if self.lansync_direct { "免配对直连" } else { "自动配对" },
                             node.device_id(),
                             node.port()
                         ))
@@ -12120,6 +12141,7 @@ impl Reviewer {
                 .map(|server| server.port())
                 .unwrap_or_else(default_ankiconnect_port),
             lansync_enabled: self.lansync_enabled,
+            lansync_direct: self.lansync_direct,
         };
         match serde_json::to_vec_pretty(&settings)
             .map_err(|error| error.to_string())
@@ -14616,6 +14638,14 @@ impl Reviewer {
                 .id("toggle-lansync")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync(cx)))
                 .child(toggle(self.lansync_enabled, palette.text))));
+        rows = rows.child(div().flex().items_center().justify_between().gap_2().p_2().rounded_sm().bg(rgb(palette.surface))
+            .child("免配对直连（信任同网段，无配对码）")
+            .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
+                .id("toggle-lansync-direct")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_lansync_direct(cx)))
+                .child(toggle(self.lansync_direct, palette.text))));
+        rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.muted))
+            .child("开启后局域网内设备发现即可自动同步进度与卡包；同一网段任何设备都能读写，请勿在不可信网络使用。"));
         if let Some(error) = &self.lansync_start_error {
             rows = rows.child(div().text_size(px(10.)).text_color(rgb(palette.danger)).child(error.clone()));
         }

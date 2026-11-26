@@ -54,8 +54,8 @@ struct TwoNodes {
 }
 
 fn spawn_two_nodes(dir_a: &PathBuf, dir_b: &PathBuf, auto_pair: bool) -> TwoNodes {
-    let node_a = LanSyncNode::start(open_backend(dir_a), dir_a, 0, None, auto_pair).expect("node a");
-    let node_b = LanSyncNode::start(open_backend(dir_b), dir_b, 0, None, auto_pair).expect("node b");
+    let node_a = LanSyncNode::start(open_backend(dir_a), dir_a, 0, None, auto_pair, false).expect("node a");
+    let node_b = LanSyncNode::start(open_backend(dir_b), dir_b, 0, None, auto_pair, false).expect("node b");
     // 互相喂发现事件（真实的广播发现跨进程也能到，但测试里注入保证确定性）
     feed_peer(&node_a, node_b.device_id(), "Desk-B", node_b.port());
     feed_peer(&node_b, node_a.device_id(), "Desk-A", node_a.port());
@@ -138,7 +138,7 @@ fn auto_pair_disabled_means_no_pairing() {
 #[test]
 fn wrong_code_commit_is_refused() {
     let dir_a = temp_dir("wrong-a");
-    let node_a = LanSyncNode::start(open_backend(&dir_a), &dir_a, 0, None, true).expect("node a");
+    let node_a = LanSyncNode::start(open_backend(&dir_a), &dir_a, 0, None, true, false).expect("node a");
 
     // 随便捏一个 commit：码不在码本里，信封用同码派生的包裹密钥封好
     // （协议要求信封结构合法，这里借 vectors 之外的本地输入）
@@ -194,7 +194,7 @@ fn wrong_code_commit_is_refused() {
 #[test]
 fn devices_sync_and_state_are_served() {
     let dir_a = temp_dir("sync-a");
-    let node_a = LanSyncNode::start(open_backend(&dir_a), &dir_a, 0, None, true).expect("node a");
+    let node_a = LanSyncNode::start(open_backend(&dir_a), &dir_a, 0, None, true, false).expect("node a");
 
     // 手工放一条已配对设备（跳过配对流程，直接给节点一把共享密钥）
     let secret = anki_gpui::lansync::crypto::random_bytes(32);
@@ -230,7 +230,7 @@ fn devices_sync_and_state_are_served() {
     // 互信表在 start 时读入镜像——重启节点让它生效
     node_a.stop();
     drop(node_a); // 先关掉第一个后端，否则同一集合二次打开会被拒
-    let node_a = LanSyncNode::start(open_backend(&dir_a), &dir_a, 0, None, false).expect("node a restart");
+    let node_a = LanSyncNode::start(open_backend(&dir_a), &dir_a, 0, None, false, false).expect("node a restart");
     let kid = "deadbeef";
     let secret = hex::decode(&secret_hex).expect("secret hex");
 

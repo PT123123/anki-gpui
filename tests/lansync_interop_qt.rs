@@ -130,7 +130,7 @@ fn pairs_and_rounds_with_the_qt_node() {
     println!("qt probe: port={} id={}", probe.port, probe.device_id);
 
     let backend = Arc::new(Backend::open(&gpui_dir, std::path::Path::new("collection.anki2")).expect("open gpui collection"));
-    let node = LanSyncNode::start(backend.clone(), &gpui_dir, 0, None, true).expect("gpui node");
+    let node = LanSyncNode::start(backend.clone(), &gpui_dir, 0, None, true, false).expect("gpui node");
 
     // 注入 C++ 节点的发现事件（生产里由 UDP 广播提供同一信息）。探针无法收到
     // 我们的广播，按"操作者指定的对端"注入 → manual 来历 → 无条件发起，
