@@ -40,3 +40,20 @@ release:
 package:
     cargo build --release --bins
     powershell -ExecutionPolicy Bypass -File scripts/package.ps1
+
+# 推进 Cargo.toml 的 patch 版本号（deploy-workshop 会在构建前调用）
+bump-version:
+    python tools/deploy_workshop.py --bump-only
+
+# bump 必须在 cargo build 之前 —— 否则目录名是 0.1.1、里面的 exe 还带着 0.1.0 的号
+# （版本号是编译期常量 CARGO_PKG_VERSION）。--no-bump 阶段会核对 exe 产物比
+# Cargo.toml 新，抓「压根没重新构建」的假部署。
+# 发布构建并部署到 C:\workshop\anki-gpui-<版本>\（每次 PATCH +1，带 exe + probe）。
+deploy-workshop: bump-version
+    cargo build --release --bins
+    python tools/deploy_workshop.py --no-bump
+
+# 启动最近一次部署到 workshop 的构建（不重新构建）。
+# 直接从版本化目录启动，避免误跑共享 target-dir 里的开发产物。
+run-workshop:
+    @python tools/deploy_workshop.py --run-latest
