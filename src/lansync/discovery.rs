@@ -11,6 +11,8 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 pub const UDP_PORT: u16 = 46000;
+/// 协议端口被别的程序占用时向后退让的端口数；广播目标始终是 [UDP_PORT]。
+const UDP_PORT_FALLBACK: u16 = 2;
 pub const ANNOUNCE_INTERVAL_MS: u64 = 5000;
 pub const MAGIC_V2: &str = "ANKI-LAN/2";
 pub const MAGIC_V1: &str = "ANKIPLUS-LAN/1";
@@ -223,7 +225,23 @@ impl Drop for LanDiscovery {
 }
 
 /// SO_REUSEADDR 绑定（同机两节点、广播组都靠它）。
+///
+/// 协议端口 46000 也可能被**别的**程序（实测：aw-server 用 `--port 5600` 启动时还占着
+/// UDP 46000）占住，且对方没开 REUSEADDR——那不是同机双节点，退让也救不了。
+/// 这里向后退 2 个端口重试；广播目标仍是协议固定的 [UDP_PORT]，所以对端照旧能在
+/// 46000 收到我们的公告，发现链路不需要对端改一行代码（安卓只收 46000）。
 fn bind_udp(port: u16) -> Result<UdpSocket, String> {
+    let mut last_error = String::new();
+    for candidate in port..=port.saturating_add(UDP_PORT_FALLBACK) {
+        match bind_udp_once(candidate) {
+            Ok(socket) => return Ok(socket),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+fn bind_udp_once(port: u16) -> Result<UdpSocket, String> {
     let socket = socket2::Socket::new(
         socket2::Domain::IPV4,
         socket2::Type::DGRAM,
