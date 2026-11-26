@@ -14711,7 +14711,7 @@ impl Reviewer {
         }
 
         let mut list = div()
-            .max_h(px(560.))
+            .max_h(px(680.))
             .id("deck-list")
             .overflow_y_scroll()
             .flex()
@@ -14733,7 +14733,7 @@ impl Reviewer {
             let count_label = counts.map(|(new, learning, review)| {
                 format!("新 {new} · 学习 {learning} · 复习 {review}")
             }).unwrap_or_default();
-            let mut row = div().w_full().px_3().py_2().rounded_md().flex().items_center().gap_2()
+            let mut row = div().w_full().px_4().py_3().rounded_md().flex().items_center().gap_2()
                 .hover(|style| style.bg(rgb(palette.tile)))
                 .bg(rgb(if selected { palette.tile } else { palette.surface }));
             row = row.child(div().flex_1().cursor_pointer().id(("deck-option", id as u64))
@@ -14755,7 +14755,7 @@ impl Reviewer {
                 }))
                 .child(div().flex().items_center().justify_between()
                     .child(label)
-                    .child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child(count_label))));
+                    .child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child(count_label))));
             if has_children {
                 let next_collapsed = !collapsed;
                 row = row.child(div().px_2().cursor_pointer().text_color(rgb(palette.muted))
@@ -14773,7 +14773,7 @@ impl Reviewer {
             list = list.child(row);
             if self.deck_context_menu == Some(id) {
                 let mut actions = div().flex().items_center().gap_2().px_3().py_2().rounded_md()
-                    .bg(rgb(palette.bg)).text_size(px(11.));
+                    .bg(rgb(palette.bg)).text_size(px(14.));
                 actions = actions
                     .child(div().cursor_pointer().text_color(rgb(palette.accent)).id(("deck-context-options", id as u64))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -14819,7 +14819,7 @@ impl Reviewer {
                         }
                     }
                     let mut parent_list = div().max_h(px(180.)).flex().flex_col().gap_1().px_3().py_2().rounded_md()
-                        .bg(rgb(palette.bg)).text_size(px(11.));
+                        .bg(rgb(palette.bg)).text_size(px(14.));
                     for (parent_id, parent_name) in parents {
                         parent_list = parent_list.child(div().cursor_pointer().text_color(rgb(palette.accent))
                             .id(("deck-context-parent", parent_id as u64))
@@ -14837,13 +14837,13 @@ impl Reviewer {
         let mut csv_mapping_controls = div().flex().flex_col().gap_1();
         if let Some((_, metadata)) = &self.pending_csv_import {
             if let Some(anki_proto::import_export::csv_metadata::Notetype::GlobalNotetype(mapping)) = metadata.notetype.as_ref() {
-                csv_mapping_controls = csv_mapping_controls.child(div().text_size(px(11.)).text_color(rgb(palette.muted))
+                csv_mapping_controls = csv_mapping_controls.child(div().text_size(px(14.)).text_color(rgb(palette.muted))
                     .child("点击字段映射可轮换 CSV 列，映射为“未映射”时跳过该字段："));
                 for (field_index, column) in mapping.field_columns.iter().enumerate() {
                     let description = if *column == 0 { "未映射".to_string() }
                         else { format!("第 {} 列：{}", column, metadata.column_labels.get((*column - 1) as usize).cloned().unwrap_or_default()) };
                     csv_mapping_controls = csv_mapping_controls.child(div().cursor_pointer().px_2().py_1()
-                        .rounded_sm().bg(rgb(palette.tile)).text_size(px(11.)).text_color(rgb(palette.text))
+                        .rounded_sm().bg(rgb(palette.tile)).text_size(px(14.)).text_color(rgb(palette.text))
                         .id(("csv-field-map", field_index as u64))
                         .on_click(cx.listener(move |this, _, _, cx| this.cycle_csv_field_mapping(field_index, cx)))
                         .child(format!("{} ← {}", self.add_note_field_names.get(field_index).cloned().unwrap_or_else(|| format!("字段 {}", field_index + 1)), description)));
@@ -14860,7 +14860,7 @@ impl Reviewer {
         if let Some(stats) = &self.stats_overview {
             // ---- GitHub 式逐年复习热力图（B12 对齐：sqrt 蓝阶，按年切换）----
             heatmap_chart = heatmap_chart.child(
-                div().flex().items_center().gap_2().text_size(px(11.)).text_color(rgb(palette.muted))
+                div().flex().items_center().gap_2().text_size(px(14.)).text_color(rgb(palette.muted))
                     .child("复习热力图")
                     .child(div().flex().items_center().gap_1()
                         .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
@@ -14901,7 +14901,7 @@ impl Reviewer {
                 while column_start <= last_epoch {
                     // 每列 = 一周：顶部月份标签 + 7 个格子
                     let mut column = div().flex().flex_col().gap_y(px(2.)).w(px(11.))
-                        .child(div().h(px(12.)).text_size(px(8.)).text_color(rgb(palette.muted)).overflow_hidden());
+                        .child(div().h(px(12.)).text_size(px(14.)).text_color(rgb(palette.muted)).overflow_hidden());
                     if column_index == 0 {
                         previous_month = 0;
                     }
@@ -14934,11 +14934,11 @@ impl Reviewer {
                 }
                 heatmap_chart = heatmap_chart
                     .child(div().flex().items_start().gap_2()
-                        .child(div().flex().flex_col().gap_y(px(2.)).pt(px(14.)).text_size(px(8.)).text_color(rgb(palette.muted))
+                        .child(div().flex().flex_col().gap_y(px(2.)).pt(px(14.)).text_size(px(14.)).text_color(rgb(palette.muted))
                             .children(["一", "二", "三", "四", "五", "六", "日"].map(|label| div().h(px(11.)).child(label))))
                         .child(div().overflow_hidden().child(grid)));
                 heatmap_chart = heatmap_chart.child(
-                    div().flex().items_center().gap_1().text_size(px(9.)).text_color(rgb(palette.muted))
+                    div().flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(palette.muted))
                         .child("少")
                         .children([0u32, 1, 3, 8, 20].into_iter().map(|count| {
                             if count == 0 {
@@ -14949,11 +14949,11 @@ impl Reviewer {
                         }))
                         .child("多"));
             } else {
-                heatmap_chart = heatmap_chart.child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("载入中…"));
+                heatmap_chart = heatmap_chart.child(div().text_size(px(13.)).text_color(rgb(palette.muted)).child("载入中…"));
             }
 
             review_history_chart = review_history_chart
-                .child(div().flex().items_center().gap_2().text_size(px(10.))
+                .child(div().flex().items_center().gap_2().text_size(px(13.))
                     .child(div().text_color(rgb(palette.muted)).child(format!("最近 {} 天{}", if self.stats_days == 0 { "全部".to_string() } else { self.stats_days.to_string() }, if self.stats_show_time { "复习用时" } else { "复习量" })))
                     .child(div().cursor_pointer().px_2().py_1().rounded_sm().border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                         .text_color(rgb(palette.text)).id("collection-stats-toggle-time")
@@ -14982,7 +14982,7 @@ impl Reviewer {
                 let width = count as f32 / max_reviews * 180.0;
                 let label = if first_day == last_day { format!("{first_day} 天") } else { format!("{first_day}…{last_day} 天") };
                 let value_label = if self.stats_show_time { format!("{:.1} 小时", count as f32 / 3_600_000.0) } else { format!("{count} 次") };
-                review_history_chart = review_history_chart.child(div().flex().items_center().gap_2().text_size(px(10.))
+                review_history_chart = review_history_chart.child(div().flex().items_center().gap_2().text_size(px(13.))
                     .child(div().w(px(85.)).text_color(rgb(palette.muted)).child(label))
                     .child(div().h(px(7.)).w(px(width)).rounded_sm().bg(rgb(palette.accent)))
                     .child(div().text_color(rgb(palette.text)).child(value_label)));
@@ -14990,40 +14990,40 @@ impl Reviewer {
             let button_labels = ["Again", "Hard", "Good", "Easy"];
             let max_button_count = stats.answer_buttons.iter().flat_map(|(_, values)| values.iter()).copied().max().unwrap_or(1).max(1) as f32;
             answer_button_chart = answer_button_chart
-                .child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child("评分按钮分布"))
-                .child(div().flex().items_center().gap_2().text_size(px(9.))
+                .child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child("评分按钮分布"))
+                .child(div().flex().items_center().gap_2().text_size(px(12.))
                     .child(div().w(px(75.)))
                     .children(button_labels.iter().map(|label| div().flex_1().text_color(rgb(palette.muted)).child(*label))));
             for (group, values) in &stats.answer_buttons {
-                let mut row = div().flex().items_center().gap_2().text_size(px(10.))
+                let mut row = div().flex().items_center().gap_2().text_size(px(13.))
                     .child(div().w(px(75.)).text_color(rgb(palette.text)).child(group.clone()));
                 for (index, count) in values.iter().enumerate() {
                     row = row.child(div().flex_1().flex().flex_col().gap_1()
                         .child(div().text_color(rgb(palette.muted)).child(count.to_string()))
                         .child(div().h(px(5.)).w(px(*count as f32 / max_button_count * 100.0)).rounded_sm().bg(rgb(palette.accent)))
-                        .child(div().text_size(px(8.)).text_color(rgb(palette.muted)).child(button_labels[index])));
+                        .child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child(button_labels[index])));
                 }
                 answer_button_chart = answer_button_chart.child(row);
             }
             true_retention_chart = true_retention_chart
-                .child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child("真保留率（年轻卡 / 成熟卡）"));
+                .child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child("真保留率（年轻卡 / 成熟卡）"));
             for (period, values) in &stats.true_retention {
                 let (young_passed, young_failed, mature_passed, mature_failed) = (values[0], values[1], values[2], values[3]);
                 let percentage = |passed: u32, failed: u32| {
                     let total = passed + failed;
                     if total == 0 { "—".to_string() } else { format!("{:.1}%", passed as f32 * 100.0 / total as f32) }
                 };
-                true_retention_chart = true_retention_chart.child(div().flex().items_center().gap_2().text_size(px(10.))
+                true_retention_chart = true_retention_chart.child(div().flex().items_center().gap_2().text_size(px(13.))
                     .child(div().w(px(48.)).text_color(rgb(palette.text)).child(period.clone()))
                     .child(div().flex_1().text_color(rgb(palette.muted)).child(format!("年轻 {} / {} · {}", young_passed, young_failed, percentage(young_passed, young_failed))))
                     .child(div().flex_1().text_color(rgb(palette.muted)).child(format!("成熟 {} / {} · {}", mature_passed, mature_failed, percentage(mature_passed, mature_failed)))));
             }
-            hourly_reviews_chart = hourly_reviews_chart.child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child("一天中的复习时间分布（按本地小时）"));
+            hourly_reviews_chart = hourly_reviews_chart.child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child("一天中的复习时间分布（按本地小时）"));
             let max_hourly = stats.hourly_reviews.iter().map(|(_, total, _)| *total).max().unwrap_or(1).max(1) as f32;
             for (hour, total, correct) in &stats.hourly_reviews {
                 let width = *total as f32 / max_hourly * 180.0;
                 let correct_rate = if *total == 0 { "—".to_string() } else { format!("{:.0}%", *correct as f32 * 100.0 / *total as f32) };
-                hourly_reviews_chart = hourly_reviews_chart.child(div().flex().items_center().gap_2().text_size(px(9.))
+                hourly_reviews_chart = hourly_reviews_chart.child(div().flex().items_center().gap_2().text_size(px(12.))
                     .child(div().w(px(35.)).text_color(rgb(palette.muted)).child(format!("{hour:02}:00")))
                     .child(div().h(px(5.)).w(px(width)).rounded_sm().bg(rgb(palette.accent)))
                     .child(div().w(px(55.)).text_color(rgb(palette.text)).child(format!("{total} 次")))
@@ -15044,20 +15044,20 @@ impl Reviewer {
             }
             let max_interval = interval_buckets.iter().copied().max().unwrap_or(1).max(1) as f32;
             interval_chart = interval_chart
-                .child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child(format!("{}分布 · 中位数 {} 天 · {} 张", if stats.fsrs_enabled { "FSRS 稳定性" } else { "复习间隔" }, median, total_interval_cards)));
+                .child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child(format!("{}分布 · 中位数 {} 天 · {} 张", if stats.fsrs_enabled { "FSRS 稳定性" } else { "复习间隔" }, median, total_interval_cards)));
             for (index, count) in interval_buckets.iter().enumerate() {
                 let width = *count as f32 / max_interval * 180.0;
-                interval_chart = interval_chart.child(div().flex().items_center().gap_2().text_size(px(9.))
+                interval_chart = interval_chart.child(div().flex().items_center().gap_2().text_size(px(12.))
                     .child(div().w(px(48.)).text_color(rgb(palette.muted)).child(format!("{} 天", interval_labels[index])))
                     .child(div().h(px(5.)).w(px(width)).rounded_sm().bg(rgb(palette.accent)))
                     .child(div().text_color(rgb(palette.text)).child(count.to_string())));
             }
-            future_due_chart = future_due_chart.child(div().text_size(px(11.)).text_color(rgb(palette.muted)).child("未来 30 天到期卡片"));
+            future_due_chart = future_due_chart.child(div().text_size(px(14.)).text_color(rgb(palette.muted)).child("未来 30 天到期卡片"));
             let max_count = stats.future_due.iter().map(|(_, count)| *count).max().unwrap_or(1).max(1) as f32;
             for (day, count) in stats.future_due.iter().take(14) {
                 let label = match *day { 0 => "今天".to_string(), day if day < 0 => format!("逾期 {} 天", -day), day => format!("+{} 天", day) };
                 let width = (*count as f32 / max_count * 180.0).max(if *count == 0 { 0.0 } else { 4.0 });
-                future_due_chart = future_due_chart.child(div().flex().items_center().gap_2().text_size(px(10.))
+                future_due_chart = future_due_chart.child(div().flex().items_center().gap_2().text_size(px(13.))
                     .child(div().w(px(65.)).text_color(rgb(palette.muted)).child(label))
                     .child(div().h(px(8.)).w(px(width)).rounded_sm().bg(rgb(palette.accent)))
                     .child(div().text_color(rgb(palette.text)).child(count.to_string())));
@@ -15112,7 +15112,7 @@ impl Reviewer {
             }
             let mut fsrs_simulation_results = div().flex().flex_col().gap_1();
             if let Some(simulation) = &self.fsrs_workload_simulation {
-                fsrs_simulation_results = fsrs_simulation_results.child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child(format!(
+                fsrs_simulation_results = fsrs_simulation_results.child(div().text_size(px(13.)).text_color(rgb(palette.muted)).child(format!(
                     "工作量模拟 · 无复习时的期末记忆量 {:.0}", simulation.reviewless_end_memorized
                 )));
                 let mut retentions = simulation.memorized.keys().copied().collect::<Vec<_>>();
@@ -15132,7 +15132,7 @@ impl Reviewer {
                 let max_workload_value = workload_values.iter().map(|entry| entry.4).fold(0.0_f32, f32::max).max(1.0);
                 let workload_labels = ["记忆量", "每日用时", "每日复习数", "每小时新增记忆"];
                 fsrs_simulation_results = fsrs_simulation_results
-                    .child(div().flex().items_center().gap_2().text_size(px(10.))
+                    .child(div().flex().items_center().gap_2().text_size(px(13.))
                         .child(div().text_color(rgb(palette.muted)).child("曲线指标："))
                         .children(workload_labels.iter().enumerate().map(|(index, label)| {
                             div().cursor_pointer().px_2().py_1().rounded_sm()
@@ -15150,7 +15150,7 @@ impl Reviewer {
                         3 => format!("{value:.1} 张/小时"),
                         _ => format!("记忆量 {memorized:.0}"),
                     };
-                    fsrs_simulation_results = fsrs_simulation_results.child(div().flex().items_center().gap_2().text_size(px(10.))
+                    fsrs_simulation_results = fsrs_simulation_results.child(div().flex().items_center().gap_2().text_size(px(13.))
                         .child(div().w(px(75.)).text_color(rgb(palette.text)).child(format!("保留率 {}%", retention)))
                         .child(div().h(px(7.)).w(px(width)).rounded_sm().bg(rgb(palette.accent)))
                         .child(div().w(px(90.)).text_color(rgb(palette.muted)).child(format!("复习 {reviews} 次")))
@@ -15171,7 +15171,7 @@ impl Reviewer {
                 }
                 let max_reviews = buckets.iter().map(|bucket| bucket.2).max().unwrap_or(1).max(1) as f32;
                 fsrs_simulation_results = fsrs_simulation_results
-                    .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child(format!(
+                    .child(div().text_size(px(13.)).text_color(rgb(palette.muted)).child(format!(
                         "模拟 {} 天 · 预计复习 {} 次 · 新卡 {} 张 · 总用时 {:.1} 小时 · 期末记忆量 {:.0}",
                         length,
                         simulation.daily_review_count.iter().sum::<u32>(),
@@ -15182,7 +15182,7 @@ impl Reviewer {
                 for (start, end, reviews, new_cards, seconds) in buckets {
                     let width = reviews as f32 / max_reviews * 180.0;
                     fsrs_simulation_results = fsrs_simulation_results.child(
-                        div().flex().items_center().gap_2().text_size(px(10.))
+                        div().flex().items_center().gap_2().text_size(px(13.))
                             .child(div().w(px(72.)).text_color(rgb(palette.muted)).child(format!("第 {start}–{end} 天")))
                             .child(div().h(px(7.)).w(px(width)).rounded_sm().bg(rgb(palette.accent)))
                             .child(div().w(px(70.)).text_color(rgb(palette.text)).child(format!("复习 {reviews}")))
@@ -15193,8 +15193,8 @@ impl Reviewer {
             }
             div().w_full().p_3().rounded_md().bg(rgb(palette.bg)).flex().flex_col().gap_2()
                 .child(format!("{} · 调度预设“{}”（{} 个牌组共用）", current.map(|deck| deck.name.as_str()).unwrap_or("当前牌组"), preset_name, use_count))
-                .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("修改的预设设置会影响共用该预设的牌组；每日上限 0 表示不提供该类卡片。FSRS 开关影响整个集合。"))
-                .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("以下传统倍率仅在 FSRS 关闭时用于间隔计算。"))
+                .child(div().text_size(px(13.)).text_color(rgb(palette.muted)).child("修改的预设设置会影响共用该预设的牌组；每日上限 0 表示不提供该类卡片。FSRS 开关影响整个集合。"))
+                .child(div().text_size(px(13.)).text_color(rgb(palette.muted)).child("以下传统倍率仅在 FSRS 关闭时用于间隔计算。"))
                 .when(!options.fsrs, |panel| panel.child(legacy_scheduler_controls))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15256,7 +15256,7 @@ impl Reviewer {
                             cx.notify();
                         }))
                         .child(if self.fsrs_simulator_open { "关闭 FSRS 模拟器" } else { "FSRS 学习量模拟器" })))
-                .children(self.fsrs_optimize_report.iter().map(|report| div().text_size(px(10.)).text_color(rgb(palette.muted)).child(report.clone())))
+                .children(self.fsrs_optimize_report.iter().map(|report| div().text_size(px(13.)).text_color(rgb(palette.muted)).child(report.clone())))
                 .child(if self.fsrs_simulator_open {
                     div().w_full().p_3().rounded_md().bg(rgb(palette.surface)).flex().flex_col().gap_2()
                         .child(div().text_size(px(12.)).text_color(rgb(palette.text)).child("模拟未来复习负荷与记忆量（Anki FSRS 模拟器）"))
@@ -15269,7 +15269,7 @@ impl Reviewer {
                                 .text_color(rgb(if self.fsrs_simulator_workload_mode { palette.on_accent } else { palette.text })).id("fsrs-mode-workload")
                                 .on_click(cx.listener(|this, _, _, cx| { this.fsrs_simulator_workload_mode = true; this.fsrs_simulation = None; this.fsrs_workload_simulation = None; cx.notify(); }))
                                 .child("目标保留率工作量")))
-                        .child(div().flex().items_center().gap_2().text_size(px(10.))
+                        .child(div().flex().items_center().gap_2().text_size(px(13.))
                             .child(div().text_color(rgb(palette.muted)).child("模拟专用简单日负荷（不修改预设）："))
                             .children(["周一", "周二", "周三", "周四", "周五", "周六", "周日"].iter().enumerate().map(|(index, day)| {
                                 let value = self.fsrs_simulator_easy_days.get(index).copied().unwrap_or(1.0);
@@ -15298,10 +15298,10 @@ impl Reviewer {
                                 .text_color(rgb(palette.on_accent)).id("run-fsrs-simulator")
                                 .on_click(cx.listener(|this, _, _, cx| this.run_fsrs_simulator(cx)))
                                 .child(if self.fsrs_simulator_running { "模拟中…" } else { "运行模拟" })))
-                        .child(div().text_size(px(10.)).text_color(rgb(palette.muted))
+                        .child(div().text_size(px(13.)).text_color(rgb(palette.muted))
                             .child(if self.fsrs_simulator_workload_mode { "比较不同目标保留率下的总复习量、预计耗时和期末记忆量。" } else { "使用当前预设的 FSRS 参数、每日限额、简单日和复习排序；额外新卡数为模拟期间加入的卡片。" }))
                         .child(if let Some(error) = &self.fsrs_simulation_error {
-                            div().text_size(px(10.)).text_color(rgb(palette.danger)).child(error.clone())
+                            div().text_size(px(13.)).text_color(rgb(palette.danger)).child(error.clone())
                         } else { div() })
                         .child(fsrs_simulation_results).into_any_element()
                 } else { div().into_any_element() })
@@ -15325,7 +15325,7 @@ impl Reviewer {
                         .text_color(rgb(palette.text)).id("count-fsrs-ignored-before")
                         .on_click(cx.listener(|this, _, _, cx| this.count_fsrs_ignored_before(cx)))
                         .child(if self.fsrs_ignored_before_count_busy { "正在统计优化样本…" } else { "统计优化样本" }))
-                    .child(div().text_size(px(10.)).text_color(rgb(palette.muted))
+                    .child(div().text_size(px(13.)).text_color(rgb(palette.muted))
                         .child(self.fsrs_ignored_before_count_report.clone().unwrap_or_else(|| "按当前忽略日期和搜索条件估算可参与 FSRS 优化的卡片数。".into()))))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15333,7 +15333,7 @@ impl Reviewer {
                         .cursor_text().id("deck-fsrs-param-search")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 24; cx.notify(); }))
                         .child(format!("FSRS 优化搜索条件（留空时按预设优化）：{}", if self.deck_option_param_search_input.is_empty() { "未设置" } else { &self.deck_option_param_search_input })))
-                    .child(div().flex_1().text_size(px(10.)).text_color(rgb(palette.muted))
+                    .child(div().flex_1().text_size(px(13.)).text_color(rgb(palette.muted))
                         .child("支持 Anki 浏览器搜索语法；作用于当前共享预设。")))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15341,7 +15341,7 @@ impl Reviewer {
                         .cursor_text().id("deck-card-state-customizer")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 25; cx.notify(); }))
                         .child(format!("卡片状态自定义规则（V3 调度器）：{}", if self.deck_card_state_customizer.is_empty() { "未设置" } else { &self.deck_card_state_customizer })))
-                    .child(div().flex_1().text_size(px(10.)).text_color(rgb(palette.muted))
+                    .child(div().flex_1().text_size(px(13.)).text_color(rgb(palette.muted))
                         .child("按 Anki 状态自定义器语法调整新卡、学习和复习卡的调度状态；留空使用默认规则。")))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15349,9 +15349,9 @@ impl Reviewer {
                         .cursor_text().id("deck-fsrs-parameters")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 26; cx.notify(); }))
                         .child(format!("FSRS 参数（17/19/21 项，逗号分隔）：{}", if self.deck_fsrs_parameters_input.is_empty() { "未设置" } else { &self.deck_fsrs_parameters_input })))
-                    .child(div().flex_1().text_size(px(10.)).text_color(rgb(palette.muted))
+                    .child(div().flex_1().text_size(px(13.)).text_color(rgb(palette.muted))
                         .child("对应 FSRS 4/5/6；手动修改后保存到对应版本的参数字段。")))
-                .child(div().flex().items_center().gap_3().text_size(px(11.))
+                .child(div().flex().items_center().gap_3().text_size(px(14.))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-ignore-review-limit")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_limit_option(0, cx)))
                         .child(checkbox(options.new_cards_ignore_review_limit, "新卡不受复习上限限制", palette.muted)))
@@ -15369,7 +15369,7 @@ impl Reviewer {
                         .cursor_text().id("deck-reviews-per-day")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 2; cx.notify(); }))
                         .child(format!("每日复习上限：{}", self.deck_option_review_input))))
-                .child(div().text_size(px(10.)).text_color(rgb(palette.muted)).child("当前牌组每日限额覆盖（留空继承共享预设）："))
+                .child(div().text_size(px(13.)).text_color(rgb(palette.muted)).child("当前牌组每日限额覆盖（留空继承共享预设）："))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(if self.deck_option_input_active == 18 { palette.accent } else { palette.border }))
@@ -15394,7 +15394,7 @@ impl Reviewer {
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 3; cx.notify(); }))
                         .child(format!("学习步骤（分钟，逗号分隔）：{}", self.deck_option_learning_input)))
                 .child(if let Some(warning) = learning_step_warning {
-                    div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child(warning).into_any_element()
+                    div().text_size(px(13.)).text_color(rgb(0xe5a53b)).child(warning).into_any_element()
                 } else { div().into_any_element() })
                     .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(palette.surface))
                         .border_1().border_color(rgb(palette.border)).text_color(rgb(palette.text)).id("cycle-review-order")
@@ -15406,10 +15406,10 @@ impl Reviewer {
                         .cursor_text().id("deck-relearning-steps")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 21; cx.notify(); }))
                         .child(format!("遗忘后重学步骤（分钟；留空直接毕业）：{}", self.deck_option_relearning_input)))
-                    .child(div().flex_1().text_size(px(10.)).text_color(rgb(palette.muted))
+                    .child(div().flex_1().text_size(px(13.)).text_color(rgb(palette.muted))
                         .child("重学步骤与新卡学习步骤分别保存。")))
                 .child(if let Some(warning) = relearning_step_warning {
-                    div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child(warning).into_any_element()
+                    div().text_size(px(13.)).text_color(rgb(0xe5a53b)).child(warning).into_any_element()
                 } else { div().into_any_element() })
                 .when(!options.fsrs, |panel| panel.child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15438,7 +15438,7 @@ impl Reviewer {
                         .cursor_text().id("deck-leech-threshold")
                         .on_click(cx.listener(|this, _, _, cx| { this.deck_option_input_active = 8; cx.notify(); }))
                         .child(format!("Leech 阈值：{}", self.deck_option_leech_threshold))))
-                .child(div().flex().items_center().gap_2().text_size(px(11.))
+                .child(div().flex().items_center().gap_2().text_size(px(14.))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-bury-new")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(0, cx)))
                         .child(checkbox(config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.bury_new), "新卡互埋", palette.muted)))
@@ -15466,7 +15466,7 @@ impl Reviewer {
                         .text_color(rgb(palette.text)).id("cycle-new-card-sort")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(6, cx)))
                         .child(div().flex().items_center().gap_1().child(format!("新卡排序：{}", new_card_sort_label(config.and_then(|config| config.config.as_ref()).map(|values| values.new_card_sort_order).unwrap_or_default()))).child(icon("rotate-cw", 12., palette.text)))))
-                .child(div().flex().items_center().gap_3().text_size(px(11.))
+                .child(div().flex().items_center().gap_3().text_size(px(14.))
                     .child(div().cursor_pointer().text_color(rgb(palette.muted)).id("toggle-show-timer")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(7, cx)))
                         .child(checkbox(config.and_then(|config| config.config.as_ref()).is_some_and(|values| values.show_timer), "显示计时器", palette.muted)))
@@ -15500,7 +15500,7 @@ impl Reviewer {
                         .text_color(rgb(palette.text)).id("cycle-interday-review-mix")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_deck_config_option(14, cx)))
                         .child(div().flex().items_center().gap_1().child(format!("日间学习卡与复习卡顺序：{}", review_mix_label(config.and_then(|config| config.config.as_ref()).map(|values| values.interday_learning_mix).unwrap_or_default()))).child(icon("rotate-cw", 12., palette.text)))))
-                .child(div().flex().items_center().gap_2().text_size(px(10.))
+                .child(div().flex().items_center().gap_2().text_size(px(13.))
                     .children(["周一", "周二", "周三", "周四", "周五", "周六", "周日"].iter().enumerate().map(|(index, day)| {
                         let value = easy_days[index];
                         div().flex_1().cursor_pointer().px_2().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15509,10 +15509,10 @@ impl Reviewer {
                             .child(div().flex().items_center().gap_1().child(format!("{} {}", day, easy_day_label(value))).child(icon("rotate-cw", 12., palette.text)))
                     })))
                 .child(if !has_normal_easy_day {
-                    div().text_size(px(10.)).text_color(rgb(palette.danger)).child("至少保留一天为正常负荷，避免所有日期都被降低。")
+                    div().text_size(px(13.)).text_color(rgb(palette.danger)).child("至少保留一天为正常负荷，避免所有日期都被降低。")
                 } else { div() })
                 .child(if easy_days_changed && !(options.fsrs && self.deck_fsrs_reschedule) {
-                    div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child("简单日设置已更改；现有卡片间隔未重排。启用 FSRS 并勾选“保存时重排现有卡片”可应用到现有排程。")
+                    div().text_size(px(13.)).text_color(rgb(0xe5a53b)).child("简单日设置已更改；现有卡片间隔未重排。启用 FSRS 并勾选“保存时重排现有卡片”可应用到现有排程。")
                 } else { div() })
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(div().flex_1().px_3().py_2().rounded_md().bg(rgb(palette.surface))
@@ -15531,7 +15531,7 @@ impl Reviewer {
                         .child("恢复此预设默认值"))
                     .child(if self.confirm_restore_deck_config {
                         div().flex().items_center().gap_3()
-                            .child(div().text_size(px(10.)).text_color(rgb(0xe5a53b)).child("将重置此共享预设，并可能重排其牌组的新卡。"))
+                            .child(div().text_size(px(13.)).text_color(rgb(0xe5a53b)).child("将重置此共享预设，并可能重排其牌组的新卡。"))
                             .child(div().cursor_pointer().text_color(rgb(palette.danger)).id("confirm-restore-deck-config")
                                 .on_click(cx.listener(|this, _, _, cx| this.restore_deck_config_defaults(cx)))
                                 .child(if self.new_deck_busy { "恢复中…" } else { "确认恢复" }))
@@ -15551,13 +15551,17 @@ impl Reviewer {
         div()
             .flex_1()
             .w_full()
+            .id("deck-picker-scroll")
+            .overflow_y_scroll()
             .flex()
             .justify_center()
+            .items_start()
             .px_6()
             .py_5()
             .child(
                 div()
-                    .w(px(680.))
+                    .w_full()
+                    .max_w(px(1180.))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -15565,13 +15569,13 @@ impl Reviewer {
                     .bg(rgb(palette.surface))
                     .border_1()
                     .border_color(rgb(palette.border))
-                    .p_4()
+                    .p_5()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .text_size(px(16.))
+                            .text_size(px(20.))
                             .font_weight(FontWeight(600.))
                             .child("选择牌组")
                             .child(
@@ -15677,7 +15681,7 @@ impl Reviewer {
                                 .child("清空并返回卡片")).into_any_element()
                     } else { div().into_any_element() })
                     .child(list)
-                    .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("学习操作"))
+                    .child(div().mt_3().mb_1().text_size(px(16.)).font_weight(FontWeight(600.)).text_color(rgb(palette.accent)).child("学习操作"))
                     .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().cursor_pointer().px_3().py_2().rounded_md().bg(rgb(if self.show_addon_tools { palette.accent } else { palette.tile }))
                             .text_color(rgb(if self.show_addon_tools { palette.on_accent } else { palette.muted }))
@@ -15733,7 +15737,7 @@ impl Reviewer {
                             .text_color(rgb(palette.muted)).id("custom-study-preview-new")
                             .on_click(cx.listener(|this, _, _, cx| this.run_custom_study_from_input(4, cx)))
                             .child("预览最近添加的新卡")))
-                    .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("导入导出"))
+                    .child(div().mt_3().mb_1().text_size(px(16.)).font_weight(FontWeight(600.)).text_color(rgb(palette.accent)).child("导入导出"))
                     .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.accent)).id("import-apkg")
@@ -15768,7 +15772,7 @@ impl Reviewer {
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_collection_folder_switch(cx)))
                                 .child("取消")).into_any_element()
                     } else { div().into_any_element() })
-                    .child(div().mt_1().text_size(px(11.)).font_weight(FontWeight(500.)).text_color(rgb(palette.faint)).child("集合维护"))
+                    .child(div().mt_3().mb_1().text_size(px(16.)).font_weight(FontWeight(600.)).text_color(rgb(palette.accent)).child("集合维护"))
                     .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(div().cursor_pointer().px_3().py_2().rounded(RADIUS_M).border_1().border_color(rgb(palette.hairline)).hover(|style| style.bg(rgb(palette.tile)))
                             .text_color(rgb(palette.muted)).id("check-media")
@@ -15836,7 +15840,7 @@ impl Reviewer {
                             .child(if self.new_deck_busy { "同步中…" } else { "登录并同步" })))
                     .child(if let Some(progress) = &self.sync_progress {
                         div().flex().items_center().justify_between().px_3().py_2().rounded_md().bg(rgb(palette.bg))
-                            .text_size(px(11.)).text_color(rgb(palette.muted))
+                            .text_size(px(14.)).text_color(rgb(palette.muted))
                             .child(progress.clone())
                             .child(if self.sync_active { div().cursor_pointer().text_color(rgb(palette.danger)).id("abort-sync")
                                 .on_click(cx.listener(|this, _, _, cx| this.abort_collection_sync(cx)))
@@ -15892,7 +15896,7 @@ impl Reviewer {
                                 .child("取消导入"))))
                     .child(if let Some(report) = &self.maintenance_report {
                         div().w_full().max_h(px(180.)).p_3().rounded_md()
-                            .bg(rgb(palette.bg)).text_color(rgb(palette.text)).text_size(px(11.))
+                            .bg(rgb(palette.bg)).text_color(rgb(palette.text)).text_size(px(14.))
                             .child(report.clone()).into_any_element()
                     } else { div().into_any_element() })
                     .child(if let Some(backup_path) = &self.pending_backup_restore {
@@ -15947,7 +15951,7 @@ impl Reviewer {
                                         .child("在浏览器中查看受影响笔记").into_any_element()
                                 }))
                             .child(if self.show_missing_media_details {
-                                div().id("missing-media-file-list").max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap_1().text_size(px(10.))
+                                div().id("missing-media-file-list").max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap_1().text_size(px(13.))
                                     .children(self.missing_media_files.iter().map(|file| div().text_color(rgb(palette.muted)).child(file.clone())))
                                     .into_any_element()
                             } else { div().into_any_element() }).into_any_element()
@@ -15975,7 +15979,7 @@ impl Reviewer {
                                     .on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_media_trash = true; cx.notify(); }))
                                     .child("清空垃圾箱").into_any_element() } else { div().into_any_element() }))
                             .child(if self.show_unused_media_details {
-                                div().id("unused-media-file-list").max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap_1().text_size(px(10.))
+                                div().id("unused-media-file-list").max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap_1().text_size(px(13.))
                                     .child(div().flex().gap_3()
                                         .child(div().cursor_pointer().text_color(rgb(palette.accent)).id("select-all-unused-media")
                                             .on_click(cx.listener(|this, _, _, cx| { this.selected_unused_media_files = this.unused_media_files.iter().cloned().collect(); cx.notify(); }))
