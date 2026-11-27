@@ -12445,6 +12445,27 @@ impl Reviewer {
         .detach();
     }
 
+    /// 跳过本轮：不调用后端评分、不写调度，只把当前卡从本轮的内存队列里
+    /// 移除并前移。卡片进度（due/interval/ease）完全不变，退出复习后
+    /// 下次 reload 会重新取到它。
+    fn skip_card(&mut self, cx: &mut Context<Self>) {
+        if self.shortcut_capture.is_some() { return; }
+        if !self.showing_answer || self.loading { return; }
+        if self.index >= self.cards.len() { return; }
+        if self.native_preferences.as_ref().and_then(|preferences| preferences.reviewing.as_ref())
+            .is_some_and(|preferences| preferences.interrupt_audio_when_answering)
+        {
+            audio::stop();
+        }
+        let _ = self.cards.remove(self.index);
+        if self.index >= self.cards.len() {
+            self.reload(cx);
+        } else {
+            self.load_current(cx);
+        }
+        cx.notify();
+    }
+
     fn toggle_card_menu(&mut self, cx: &mut Context<Self>) {
         self.show_card_menu = !self.show_card_menu;
         cx.notify();
@@ -16479,6 +16500,26 @@ impl Reviewer {
                         ),
                 );
             }
+            // 第五个按钮：跳过本轮（不评分、不改进度，仅把当前卡移出本轮队列）
+            row = row.child(
+                div()
+                    .flex_1()
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(RADIUS_M)
+                    .bg(rgb(palette.tile))
+                    .border_1()
+                    .border_color(rgb(palette.hairline))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.card)).border_color(rgb(palette.faint)))
+                    .id("rate-skip")
+                    .on_click(cx.listener(|this, _, _, cx| this.skip_card(cx)))
+                    .child(
+                        div().text_size(px(13.)).font_weight(FontWeight(600.)).text_color(rgb(palette.muted)).child("跳过本轮")
+                    ),
+            );
             row.into_any_element()
         } else {
             div()
